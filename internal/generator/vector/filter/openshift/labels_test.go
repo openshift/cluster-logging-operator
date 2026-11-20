@@ -19,4 +19,16 @@ var _ = Describe("", func() {
 			"xyz": "abc",
 		}).VRL()).To(Equal(`._internal.openshift.labels = .openshift.labels = {"foo":"bar","xyz":"abc"}`))
 	})
+	It("should render label values containing HTML characters literally", func() {
+		// JSON's default HTML escaping produces unicode escapes that are invalid VRL.
+		vrl, err := openshift.NewLabelsFilter(map[string]string{"env": "a&b<c>"}).VRL()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(vrl).To(Equal(`._internal.openshift.labels = .openshift.labels = {"env":"a&b<c>"}`))
+	})
+	It("should escape interpolation markers in label values", func() {
+		// VRL evaluates {{..}} inside double-quoted strings; label data must stay literal.
+		vrl, err := openshift.NewLabelsFilter(map[string]string{"env": "a{{x}}b"}).VRL()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(vrl).To(Equal(`._internal.openshift.labels = .openshift.labels = {"env":"a\{{x}}b"}`))
+	})
 })

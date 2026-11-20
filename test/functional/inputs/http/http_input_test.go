@@ -117,7 +117,11 @@ var _ = Describe("[Functional][Inputs][Http] Functional tests", func() {
 		Expect(json.Unmarshal(eventsBytes, &events)).To(Succeed())
 		framework = functional.NewCollectorFunctionalFramework()
 		framework.VisitConfig = func(conf string) string {
-			return strings.Replace(conf, "enabled = true", "enabled = false", 2) // turn off TLS for testing
+			// turn off TLS for testing: the receiver source TLS references secrets
+			// that are not provisioned in the functional test pod
+			return strings.ReplaceAll(conf,
+				"      enabled: true\n      key_file: /var/run/ocp-collector/secrets/",
+				"      enabled: false\n      key_file: /var/run/ocp-collector/secrets/")
 		}
 		testruntime.NewClusterLogForwarderBuilder(framework.Forwarder).
 			FromInputName(httpInputName,

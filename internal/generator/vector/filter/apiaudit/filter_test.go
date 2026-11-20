@@ -10,6 +10,85 @@ import (
 )
 
 var _ = Describe("KubeAPIAudit filter VRL generation", func() {
+	Context("when rule values could break out of a VRL string literal", func() {
+		It("should JSON-escape rule level values", func() {
+			spec := &obs.KubeAPIAudit{
+				Rules: []auditv1.PolicyRule{
+					{
+						// Attempt to terminate the string literal and inject VRL.
+						Level: auditv1.Level(`None" } del(.); #`),
+					},
+				},
+			}
+			vrl, err := NewFilter(spec).VRL()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(vrl).To(ContainSubstring(`.level = "None\" } del(.); #"`))
+			Expect(vrl).NotTo(ContainSubstring(`.level = "None" }`))
+		})
+
+		It("should JSON-escape resource group values", func() {
+			spec := &obs.KubeAPIAudit{
+				Rules: []auditv1.PolicyRule{
+					{
+						Level: auditv1.LevelMetadata,
+						Resources: []auditv1.GroupResources{
+							{
+								Group:     `apps" || true #`,
+								Resources: []string{"deployments"},
+							},
+						},
+					},
+				},
+			}
+			vrl, err := NewFilter(spec).VRL()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(vrl).To(ContainSubstring(`.objectRef.apiGroup == "apps\" || true #"`))
+		})
+
+		It("should JSON-escape newlines in rule level values", func() {
+			spec := &obs.KubeAPIAudit{
+				Rules: []auditv1.PolicyRule{
+					{
+						Level: auditv1.Level("Metadata\ninjected"),
+					},
+				},
+			}
+			vrl, err := NewFilter(spec).VRL()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(vrl).To(ContainSubstring(`.level = "Metadata\ninjected"`))
+		})
+
+		It("should not HTML-escape rule level values", func() {
+			// JSON's default HTML escaping turns <, > and & into unicode escapes
+			// that are invalid VRL: they must render literally or Vector rejects the config.
+			spec := &obs.KubeAPIAudit{
+				Rules: []auditv1.PolicyRule{
+					{
+						Level: auditv1.Level(`a&b<c>`),
+					},
+				},
+			}
+			vrl, err := NewFilter(spec).VRL()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(vrl).To(ContainSubstring(`.level = "a&b<c>"`))
+			Expect(vrl).NotTo(ContainSubstring(`\u00`))
+		})
+
+		It("should render control characters as VRL brace-form unicode escapes", func() {
+			// encoding/json emits \uXXXX for control characters; VRL only accepts \u{XXXX}.
+			spec := &obs.KubeAPIAudit{
+				Rules: []auditv1.PolicyRule{
+					{
+						Level: auditv1.Level("a\x01b"),
+					},
+				},
+			}
+			vrl, err := NewFilter(spec).VRL()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(vrl).To(ContainSubstring(`.level = "a\u{0001}b"`))
+		})
+	})
+
 	Context("when OmitManagedFields is set", func() {
 		It("should generate VRL code to delete managedFields when set to true", func() {
 			omitTrue := true

@@ -1,206 +1,126 @@
 package container
 
 import (
+	"github.com/openshift/cluster-logging-operator/internal/generator/helpers"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/receivers/operators"
 )
 
-// NewOperators creates a complete operator pipeline for parsing CRI-O container logs
-// and mapping them to non-deprecated attributes as defined in:
+// Operator IDs for the container pipeline, composed with the shared ID
+// utility. The operators chain through these IDs, so they are declared once
+// here to keep the ID and Output references in sync
+var (
+	idParseContainer          = helpers.MakeID("parse", "container")
+	idRemoveLogtag            = helpers.MakeID("remove", "logtag")
+	idCopyNamespaceCompat     = helpers.MakeID("copy", "namespace", "compat")
+	idCopyPodNameCompat       = helpers.MakeID("copy", "pod", "name", "compat")
+	idCopyContainerNameCompat = helpers.MakeID("copy", "container", "name", "compat")
+	idAddNodeName             = helpers.MakeID("add", "node", "name")
+	idAddClusterUID           = helpers.MakeID("add", "cluster", "uid")
+	idAddLogSource            = helpers.MakeID("add", "log", "source")
+	idAddLogType              = helpers.MakeID("add", "log", "type")
+	idAddLogTypeCompat        = helpers.MakeID("add", "log", "type", "compat")
+	idAddLogSourceCompat      = helpers.MakeID("add", "log", "source", "compat")
+	idAddClusterIDCompat      = helpers.MakeID("add", "cluster", "id", "compat")
+)
+
+// NewOperators creates the operator pipeline for parsing CRI-O container logs
+// and mapping them to the attributes defined in:
 // https://github.com/rhobs/observability-data-model/blob/main/cluster-logging.md
 //
-// CRI-O log format: <timestamp> <stream> <tags> <log>
-// Example: 2023-03-15T10:30:45.123456789+00:00 stdout F log message here
-//
-// File path format: /var/log/pods/<namespace>_<pod_name>_<uid>/<container_name>/<restart_count>.log
+// The container parser does the heavy lifting: it parses the CRI-O line format
+// (timestamp, stream, logtag, body), recombines partial (P/F tag) lines, sets
+// log.iostream, and derives the k8s.* resource attributes from the log file
+// path. The remaining operators add the node and cluster identity, the
+// log source and type, and the deprecated ViaQ compatibility attributes.
 func NewOperators(clusterUID, nodeName, logSource, logType string) []operators.Operator {
 	return []operators.Operator{
-		// Step 1: Parse CRI-O format
+		// Parse the CRI-O line format and derive the k8s.* resource
+		// attributes (namespace, pod name and uid, container name and
+		// restart count) from the log file path. Requires the receiver's
+		// include_file_path to be set
 		{
-			Type:   operators.OperatorTypeRegexParser,
-			ID:     "parser-crio",
-			Output: "extract_metadata_from_filepath",
+			Type:   operators.OperatorTypeContainer,
+			ID:     idParseContainer,
+			Output: idRemoveLogtag,
 			Config: map[string]interface{}{
-				"regex": `^(?P<time>[^ Z]+) (?P<stream>stdout|stderr) (?P<logtag>[^ ]*) ?(?P<log>.*)$`,
-				"timestamp": map[string]interface{}{
-					"parse_from":  "attributes.time",
-					"layout_type": "gotime",
-					"layout":      "2006-01-02T15:04:05.999999999Z07:00",
-				},
+				operators.ConfigKeyFormat:              "crio",
+				operators.ConfigKeyAddMetadataFromPath: true,
 			},
 		},
 
-		// Step 2: Extract Kubernetes metadata from file path
-		// Path: /var/log/pods/<namespace>_<pod_name>_<uid>/<container_name>/<restart_count>.log
-		{
-			Type:   operators.OperatorTypeRegexParser,
-			ID:     "extract_metadata_from_filepath",
-			Output: "move_log_to_body",
-			Config: map[string]interface{}{
-				"parse_from": "attributes[\"log.file.path\"]",
-				"regex":      `^.*\/(?P<namespace>[^_]+)_(?P<pod_name>[^_]+)_(?P<uid>[^\/]+)\/(?P<container_name>[^\/]+)\/(?P<restart_count>\d+)\.log$`,
-				"cache": map[string]interface{}{
-					"size": 128,
-				},
-			},
-		},
-
-		// Step 3: Move parsed log content to body
-		{
-			Type:   operators.OperatorTypeMove,
-			ID:     "move_log_to_body",
-			Output: "set_iostream",
-			Config: map[string]interface{}{
-				"from": "attributes.log",
-				"to":   "body",
-			},
-		},
-
-		// Step 4: Set log.iostream (non-deprecated attribute)
-		{
-			Type:   operators.OperatorTypeMove,
-			ID:     "set_iostream",
-			Output: "move_namespace_to_resource",
-			Config: map[string]interface{}{
-				"from": "attributes.stream",
-				"to":   "attributes[\"log.iostream\"]",
-			},
-		},
-
-		// Step 5: Move namespace to resource attributes (k8s.namespace.name)
-		{
-			Type:   operators.OperatorTypeMove,
-			ID:     "move_namespace_to_resource",
-			Output: "move_pod_name_to_resource",
-			Config: map[string]interface{}{
-				"from": "attributes.namespace",
-				"to":   operators.ResourceAttribute("k8s.namespace.name"),
-			},
-		},
-
-		// Step 6: Move pod name to resource attributes (k8s.pod.name)
-		{
-			Type:   operators.OperatorTypeMove,
-			ID:     "move_pod_name_to_resource",
-			Output: "move_pod_uid_to_resource",
-			Config: map[string]interface{}{
-				"from": "attributes.pod_name",
-				"to":   operators.ResourceAttribute("k8s.pod.name"),
-			},
-		},
-
-		// Step 7: Move pod UID to resource attributes (k8s.pod.uid)
-		{
-			Type:   operators.OperatorTypeMove,
-			ID:     "move_pod_uid_to_resource",
-			Output: "move_container_name_to_resource",
-			Config: map[string]interface{}{
-				"from": "attributes.uid",
-				"to":   operators.ResourceAttribute("k8s.pod.uid"),
-			},
-		},
-
-		// Step 8: Move container name to resource attributes (k8s.container.name)
-		{
-			Type:   operators.OperatorTypeMove,
-			ID:     "move_container_name_to_resource",
-			Output: "copy_namespace_compat",
-			Config: map[string]interface{}{
-				"from": "attributes.container_name",
-				"to":   operators.ResourceAttribute("k8s.container.name"),
-			},
-		},
-
-		// Step 8b: Copy the per-record kubernetes identity to its deprecated
-		// ViaQ name for consumer compatibility, mirroring the k8s.* attributes
-		{
-			Type:   operators.OperatorTypeCopy,
-			ID:     "copy_namespace_compat",
-			Output: "copy_pod_name_compat",
-			Config: map[string]interface{}{
-				"from": operators.ResourceAttribute("k8s.namespace.name"),
-				"to":   operators.ResourceAttribute("kubernetes.namespace_name"),
-			},
-		},
-		{
-			Type:   operators.OperatorTypeCopy,
-			ID:     "copy_pod_name_compat",
-			Output: "copy_container_name_compat",
-			Config: map[string]interface{}{
-				"from": operators.ResourceAttribute("k8s.pod.name"),
-				"to":   operators.ResourceAttribute("kubernetes.pod_name"),
-			},
-		},
-		{
-			Type:   operators.OperatorTypeCopy,
-			ID:     "copy_container_name_compat",
-			Output: "remove_restartcount",
-			Config: map[string]interface{}{
-				"from": operators.ResourceAttribute("k8s.container.name"),
-				"to":   operators.ResourceAttribute("kubernetes.container_name"),
-			},
-		},
-
-		// Step 9: Move restart count to resource attributes (k8s.container.restart_count)
+		// The logtag is a CRI-O transport detail, not part of the data model
 		{
 			Type:   operators.OperatorTypeRemove,
-			ID:     "remove_restartcount",
-			Output: "remove_logtag",
+			ID:     idRemoveLogtag,
+			Output: idCopyNamespaceCompat,
 			Config: map[string]interface{}{
-				"field": "attributes.restart_count",
+				operators.ConfigKeyField: "attributes.logtag",
 			},
 		},
 
-		// Step 10: Remove the logtag field (not needed in final output)
+		// Copy the per-record kubernetes identity to its deprecated ViaQ
+		// name for consumer compatibility, mirroring the k8s.* attributes
 		{
-			Type:   operators.OperatorTypeRemove,
-			ID:     "remove_logtag",
-			Output: "remove_time",
+			Type:   operators.OperatorTypeCopy,
+			ID:     idCopyNamespaceCompat,
+			Output: idCopyPodNameCompat,
 			Config: map[string]interface{}{
-				"field": "attributes.logtag",
+				operators.ConfigKeyFrom: operators.ResourceAttribute(operators.AttrK8sNamespaceName),
+				operators.ConfigKeyTo:   operators.ResourceAttribute(operators.AttrKubernetesNamespace),
+			},
+		},
+		{
+			Type:   operators.OperatorTypeCopy,
+			ID:     idCopyPodNameCompat,
+			Output: idCopyContainerNameCompat,
+			Config: map[string]interface{}{
+				operators.ConfigKeyFrom: operators.ResourceAttribute(operators.AttrK8sPodName),
+				operators.ConfigKeyTo:   operators.ResourceAttribute(operators.AttrKubernetesPodName),
+			},
+		},
+		{
+			Type:   operators.OperatorTypeCopy,
+			ID:     idCopyContainerNameCompat,
+			Output: idAddNodeName,
+			Config: map[string]interface{}{
+				operators.ConfigKeyFrom: operators.ResourceAttribute(operators.AttrK8sContainerName),
+				operators.ConfigKeyTo:   operators.ResourceAttribute(operators.AttrKubernetesContainer),
 			},
 		},
 
-		// Step 11: Remove the time field (already parsed to timestamp)
-		{
-			Type: operators.OperatorTypeRemove,
-			ID:   "remove_time",
-			Config: map[string]interface{}{
-				"field": "attributes.time",
-			},
-		},
 		{
 			Type: operators.OperatorTypeAdd,
-			ID:   "add_node_name",
+			ID:   idAddNodeName,
 			Config: map[string]interface{}{
-				"field": operators.ResourceAttribute("k8s.node.name"),
-				"value": nodeName,
+				operators.ConfigKeyField: operators.ResourceAttribute(operators.AttrK8sNodeName),
+				operators.ConfigKeyValue: nodeName,
 			},
 		},
 		{
 			Type:   operators.OperatorTypeAdd,
-			ID:     "add_cluster_uid",
-			Output: "add_log_source",
+			ID:     idAddClusterUID,
+			Output: idAddLogSource,
 			Config: map[string]interface{}{
-				"field": operators.ResourceAttribute("openshift.cluster.uid"),
-				"value": clusterUID,
+				operators.ConfigKeyField: operators.ResourceAttribute(operators.AttrOpenshiftClusterUID),
+				operators.ConfigKeyValue: clusterUID,
 			},
 		},
 		{
 			Type:   operators.OperatorTypeAdd,
-			ID:     "add_log_source",
-			Output: "add_log_type",
+			ID:     idAddLogSource,
+			Output: idAddLogType,
 			Config: map[string]interface{}{
-				"field": operators.ResourceAttribute("openshift.log.source"),
-				"value": logSource,
+				operators.ConfigKeyField: operators.ResourceAttribute(operators.AttrOpenshiftLogSource),
+				operators.ConfigKeyValue: logSource,
 			},
 		},
 		{
 			Type:   operators.OperatorTypeAdd,
-			ID:     "add_log_type",
-			Output: "add_log_type_compat",
+			ID:     idAddLogType,
+			Output: idAddLogTypeCompat,
 			Config: map[string]interface{}{
-				"field": operators.ResourceAttribute("openshift.log.type"),
-				"value": logType,
+				operators.ConfigKeyField: operators.ResourceAttribute(operators.AttrOpenshiftLogType),
+				operators.ConfigKeyValue: logType,
 			},
 		},
 		// Deprecated ViaQ compatibility attributes, mirroring their
@@ -209,28 +129,28 @@ func NewOperators(clusterUID, nodeName, logSource, logType string) []operators.O
 		// are deliberately dropped
 		{
 			Type:   operators.OperatorTypeAdd,
-			ID:     "add_log_type_compat",
-			Output: "add_log_source_compat",
+			ID:     idAddLogTypeCompat,
+			Output: idAddLogSourceCompat,
 			Config: map[string]interface{}{
-				"field": operators.ResourceAttribute("log_type"),
-				"value": logType,
+				operators.ConfigKeyField: operators.ResourceAttribute(operators.AttrLogType),
+				operators.ConfigKeyValue: logType,
 			},
 		},
 		{
 			Type:   operators.OperatorTypeAdd,
-			ID:     "add_log_source_compat",
-			Output: "add_cluster_id_compat",
+			ID:     idAddLogSourceCompat,
+			Output: idAddClusterIDCompat,
 			Config: map[string]interface{}{
-				"field": operators.ResourceAttribute("log_source"),
-				"value": logSource,
+				operators.ConfigKeyField: operators.ResourceAttribute(operators.AttrLogSource),
+				operators.ConfigKeyValue: logSource,
 			},
 		},
 		{
 			Type: operators.OperatorTypeAdd,
-			ID:   "add_cluster_id_compat",
+			ID:   idAddClusterIDCompat,
 			Config: map[string]interface{}{
-				"field": operators.ResourceAttribute("openshift.cluster_id"),
-				"value": clusterUID,
+				operators.ConfigKeyField: operators.ResourceAttribute(operators.AttrOpenshiftClusterID),
+				operators.ConfigKeyValue: clusterUID,
 			},
 		},
 	}

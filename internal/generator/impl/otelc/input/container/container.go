@@ -2,9 +2,11 @@ package container
 
 import (
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
+	collectorcommon "github.com/openshift/cluster-logging-operator/internal/collector/common"
 	"github.com/openshift/cluster-logging-operator/internal/generator/forwarder/input/container"
 	"github.com/openshift/cluster-logging-operator/internal/generator/helpers"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/receivers"
+	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/receivers/operators"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -136,11 +138,11 @@ func New(spec obs.InputSpec) (receiver *receivers.FileLog) {
 	receiver.MaxLogSize, _ = maxLogSizeQuantity.AsInt64()
 
 	// Add CRI-O parsing operators. The cluster UID and node name are resolved
-	// by the collector at runtime from its environment (the same env vars the
-	// vector config expands): OPENSHIFT_CLUSTER_ID and NODE_NAME
+	// by the collector at runtime from its environment, using the env var
+	// names shared with the OpenTelemetryCollector CR creation
 	receiver.Operators = NewOperators(
-		"${env:OPENSHIFT_CLUSTER_ID}",
-		"${env:NODE_NAME}",
+		operators.EnvRef(collectorcommon.OtelcEnvVarClusterUID),
+		operators.EnvRef(collectorcommon.OtelcEnvVarNodeName),
 		obs.InfrastructureSourceContainer.String(),
 		spec.Type.String(),
 	)

@@ -75,12 +75,12 @@ retry_on_failure:
 	Context("Exporters Map", func() {
 		It("should unmarshal multiple exporters from YAML", func() {
 			yamlData := `
-otlphttp/loki:
+otlp_http/loki:
   endpoint: http://loki:3100/otlp
   encoding: proto
   headers:
     X-Scope-OrgID: default
-otlphttp/production:
+otlp_http/production:
   endpoint: http://loki-prod:3100/otlp
   encoding: json
   timeout: 60s
@@ -93,7 +93,7 @@ otlphttp/production:
 			Expect(err).To(BeNil())
 			Expect(exportersMap).To(HaveLen(2))
 
-			lokiExporter, ok := exportersMap["otlphttp/loki"]
+			lokiExporter, ok := exportersMap["otlp_http/loki"]
 			Expect(ok).To(BeTrue())
 			otlpLoki, ok := lokiExporter.(*exporters.OtlpHttp)
 			Expect(ok).To(BeTrue())
@@ -101,7 +101,7 @@ otlphttp/production:
 			Expect(otlpLoki.Encoding).To(Equal("proto"))
 			Expect(otlpLoki.Headers).To(HaveKeyWithValue("X-Scope-OrgID", "default"))
 
-			prodExporter, ok := exportersMap["otlphttp/production"]
+			prodExporter, ok := exportersMap["otlp_http/production"]
 			Expect(ok).To(BeTrue())
 			otlpProd, ok := prodExporter.(*exporters.OtlpHttp)
 			Expect(ok).To(BeTrue())

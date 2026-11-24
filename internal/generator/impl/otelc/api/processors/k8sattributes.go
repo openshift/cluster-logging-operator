@@ -93,3 +93,10 @@ func (p *K8sAttributes) ProcessorType() types.ProcessorType {
 	componentType, _ := types.ParseComponentID(p.id)
 	return types.ProcessorType(componentType)
 }
+
+// Association source types
+const (
+	// AssociationFromResourceAttribute associates a record to a pod through
+	// a resource attribute set by an earlier pipeline stage
+	AssociationFromResourceAttribute = "resource_attribute"
+)

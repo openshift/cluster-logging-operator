@@ -8,6 +8,9 @@ import (
 
 	log "github.com/ViaQ/logerr/v2/log/static"
 	v1 "github.com/openshift/cluster-logging-operator/api/observability/v1"
+	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
+	"github.com/openshift/cluster-logging-operator/internal/generator/forwarder/component"
+	generatorhelpers "github.com/openshift/cluster-logging-operator/internal/generator/helpers"
 	"golang.org/x/sys/unix"
 )
 
@@ -132,3 +135,24 @@ func QuotePathSegments(pathArray []string) []string {
 	}
 	return pathArray
 }
+
+// Forwarding declarations for the helpers moved to
+// internal/generator/helpers when the otelc generator began sharing them.
+// The vector packages keep importing this path to minimize their churn; new
+// code should import the generator package directly.
+var (
+	MakeID         = generatorhelpers.MakeID
+	MakeInputID    = generatorhelpers.MakeInputID
+	MakePipelineID = generatorhelpers.MakePipelineID
+	MakeOutputID   = generatorhelpers.MakeOutputID
+
+	// ConfigPath and SecretPath moved to internal/api/observability
+	ConfigPath = internalobs.ConfigPath
+	SecretPath = internalobs.SecretPath
+)
+
+// InputComponent and ComponentReceiver moved to
+// internal/generator/forwarder/component
+type (
+	InputComponent = component.Provider
+)

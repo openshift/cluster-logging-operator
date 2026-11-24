@@ -2,6 +2,6 @@ apiVersion: operators.coreos.com/v1
 kind: OperatorGroup
 metadata:
   name: opentelemetry-operator
-  namespace: openshift-opentelemetry-collector
+  namespace: openshift-opentelemetry-operator
 spec:
   upgradeStrategy: Default

@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	nsPodPathFmt       = "%s_%s-*/*/*.log"
-	nsContainerPathFmt = "%s_*/%s/*.log"
+	nsPodPathFmt       = "%s_%s-*/*/*"
+	nsContainerPathFmt = "%s_*/%s/*"
 )
 
 var (

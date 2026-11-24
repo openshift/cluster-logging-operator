@@ -97,7 +97,7 @@ func GenerateAwsProfileCreds(reader client.Reader, clfName string, outputs []obs
 			// Not using projected token
 			if awsAuth.IamRole.Token.From == obs.BearerTokenFromSecret {
 				secret := awsAuth.IamRole.Token.Secret
-				profile.WebIdentityTokenFile = common.SecretPath(secret.Name, secret.Key)
+				profile.WebIdentityTokenFile = observability.SecretPath(secret.Name, secret.Key, "%s")
 			}
 			// Add any cross-account assumeRole
 			if isAssumeRole, assumeRoleSpec := OutputIsAssumeRole(o); isAssumeRole {

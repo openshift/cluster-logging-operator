@@ -7,7 +7,8 @@ This package contains input-specific configurations for OpenTelemetry Collector 
 The `input` package provides high-level, opinionated receiver pipelines for common log input sources. These functions create complete operator chains that:
 1. Parse input-specific log formats
 2. Extract metadata
-3. Map to standardized, non-deprecated attributes
+3. Map to the standardized data model attributes, plus the deprecated ViaQ
+   names for consumer compatibility
 4. Transform data for compatibility with observability backends
 
 ## Structure
@@ -22,11 +23,14 @@ Functions for parsing CRI-O container logs from Kubernetes pods, mapping them to
 
 - **`container.New(spec obs.InputSpec)`** - Creates a `FileLog` receiver for a container input source, wired with the CRI-O operator pipeline
 
-- **`container.NewOperators(clusterUID, nodeName, logSource, logType string)`** - The complete CRI-O parser pipeline
-  - Parses CRI-O log format: `<timestamp> <stream> <tags> <log>`
-  - Extracts Kubernetes metadata from file path
-  - Maps to non-deprecated attributes (k8s.*, log.iostream)
-  - Adds `k8s.node.name` and the OpenShift attributes when the corresponding arguments are non-empty:
+- **`container.NewOperators(clusterUID, nodeName, logSource, logType string)`** - The operator pipeline applied after the container parser
+  - The `container` parser (type: container, format: crio) parses the CRI-O
+    log format `<timestamp> <stream> <tags> <log>`, recombines partial (P/F)
+    lines and derives the `k8s.*` resource attributes from the log file path
+  - Copies the kubernetes identity to the deprecated ViaQ names
+  - Adds `k8s.node.name` and the OpenShift attributes, resolving the cluster
+    UID and node name from the collector environment (the env vars set on
+    the OpenTelemetryCollector CR):
     - `openshift.cluster.uid`
     - `openshift.log.source`
     - `openshift.log.type`
@@ -51,16 +55,20 @@ The operator pipelines map CRI-O container logs to these **non-deprecated** attr
 #### Log Attributes (can vary per record)
 - `log.iostream` ← parsed from CRI-O stream field (stdout/stderr)
 
-### Deprecated Attributes (NOT used)
+### Deprecated Attributes (compatibility)
 
-These attributes from the legacy ViaQ data model are **not** used:
-- ❌ `kubernetes.namespace_name` → use `k8s.namespace.name`
-- ❌ `kubernetes.pod_name` → use `k8s.pod.name`
-- ❌ `kubernetes.container_name` → use `k8s.container.name`
-- ❌ `kubernetes.host` → use `k8s.node.name`
-- ❌ `openshift.cluster_id` → use `openshift.cluster.uid`
-- ❌ `log_type` → use `openshift.log.type`
-- ❌ `log_source` → use `openshift.log.source`
+The deprecated ViaQ attributes are emitted alongside their data model
+counterparts because consumers (including the lokistack queries) still rely
+on these names; they will be dropped deliberately:
+- `kubernetes.namespace_name` ← mirrors `k8s.namespace.name`
+- `kubernetes.pod_name` ← mirrors `k8s.pod.name`
+- `kubernetes.container_name` ← mirrors `k8s.container.name`
+- `openshift.cluster_id` ← mirrors `openshift.cluster.uid`
+- `log_type` ← mirrors `openshift.log.type`
+- `log_source` ← mirrors `openshift.log.source`
+
+Not emitted:
+- `kubernetes.host` (use `k8s.node.name`)
 
 ## Usage Example
 
@@ -101,14 +109,11 @@ include:
 start_at: end
 include_file_path: true
 operators:
-  - type: regex_parser
-    id: parser-crio
-    output: extract_metadata_from_filepath
-    regex: ^(?P<time>[^ Z]+) (?P<stream>stdout|stderr) (?P<logtag>[^ ]*) ?(?P<log>.*)$
-    timestamp:
-      parse_from: attributes.time
-      layout_type: gotime
-      layout: "2006-01-02T15:04:05.999999999Z07:00"
+  - type: container
+    id: parse_container
+    output: remove_logtag
+    format: crio
+    add_metadata_from_filepath: true
   # ... (full pipeline as defined in container/operators.go)
 ```
 

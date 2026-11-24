@@ -3,12 +3,13 @@ package input
 import (
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
-	"github.com/openshift/cluster-logging-operator/internal/generator/forwarder/adapters"
 	commoncontainer "github.com/openshift/cluster-logging-operator/internal/generator/forwarder/input/container"
-	"github.com/openshift/cluster-logging-operator/internal/generator/helpers"
+	helpers2 "github.com/openshift/cluster-logging-operator/internal/generator/helpers"
+	"github.com/openshift/cluster-logging-operator/internal/generator/vector/adapters"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/api"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/api/sources"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/api/types"
+	"github.com/openshift/cluster-logging-operator/internal/generator/vector/helpers"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/set"
 )
@@ -46,7 +47,7 @@ func NewContainerSource(spec *adapters.Input, includes, excludes []string, logTy
 		kl.MaxMergedLineAction = "truncate"
 		kl.IncludePathsGlobPatterns = includes
 		kl.ExcludePathsGlobPatterns = excludes
-		kl.ExtraLabelSelector = helpers.LabelSelectorFrom(selector)
+		kl.ExtraLabelSelector = helpers2.LabelSelectorFrom(selector)
 		kl.PodAnnotationFields = &sources.PodAnnotationFields{
 			PodLabels:      "kubernetes.labels",
 			PodNamespace:   "kubernetes.namespace_name",

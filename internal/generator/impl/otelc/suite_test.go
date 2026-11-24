@@ -15,5 +15,5 @@ var (
 
 func TestSuite(t *testing.T) {
 	RegisterFailHandler(Fail)
-	RunSpecs(t, "[internal][generator][impl][otlc] Suite")
+	RunSpecs(t, "[internal][generator][impl][otelc] Suite")
 }

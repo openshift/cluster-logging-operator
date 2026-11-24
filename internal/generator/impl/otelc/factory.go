@@ -8,6 +8,7 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/generator/forwarder/adapters"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/processors"
+	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/receivers/operators"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/input"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/output"
 	"github.com/openshift/cluster-logging-operator/internal/utils"
@@ -88,10 +89,12 @@ func NewConfig(secrets map[string]*corev1.Secret, clfspec obs.ClusterLogForwarde
 func newK8sAttributesProcessor() *processors.K8sAttributes {
 	k8sattrs := processors.NewK8sAttributes("")
 	k8sattrs.Extract = &processors.ExtractConfig{
+		// the metadata names are also the pod association sources: the
+		// processor only associates through names it extracts
 		Metadata: []string{
-			"k8s.namespace.name",
-			"k8s.pod.name",
-			"k8s.pod.uid",
+			operators.AttrK8sNamespaceName,
+			operators.AttrK8sPodName,
+			operators.AttrK8sPodUID,
 		},
 		Labels: []processors.FieldExtract{
 			{
@@ -100,25 +103,29 @@ func newK8sAttributesProcessor() *processors.K8sAttributes {
 				// reference expanded by the processor at runtime; the dollar
 				// sign is doubled because the collector's config loader
 				// otherwise treats $... as an environment variable reference
-				TagName:  "k8s.pod.label.$$1",
+				TagName:  operators.AttrK8sPodLabelFmt + "$$1",
 				KeyRegex: "(.*)",
-				From:     "pod",
+				From:     operators.MetadataFromPod,
 			},
 		},
 	}
 	k8sattrs.PodAssociation = []processors.Association{
 		{
-			Sources: []processors.AssociationSource{{From: "resource_attribute", Name: "k8s.pod.uid"}},
+			Sources: []processors.AssociationSource{{From: processors.AssociationFromResourceAttribute, Name: operators.AttrK8sPodUID}},
 		},
 		{
 			Sources: []processors.AssociationSource{
-				{From: "resource_attribute", Name: "k8s.pod.name"},
-				{From: "resource_attribute", Name: "k8s.namespace.name"},
+				{From: processors.AssociationFromResourceAttribute, Name: operators.AttrK8sPodName},
+				{From: processors.AssociationFromResourceAttribute, Name: operators.AttrK8sNamespaceName},
 			},
 		},
 	}
 	return k8sattrs
 }
+
+// idOpenshiftLabelsProcessor is the ID of the resource processor carrying
+// the openshift labels filter values
+const idOpenshiftLabelsProcessor = "openshift_labels"
 
 // newOpenshiftLabelsProcessor creates the resource processor that carries the
 // static openshift labels of a labels filter as openshift.label.<key> resource
@@ -128,7 +135,7 @@ func newOpenshiftLabelsProcessor(filterSpecs []obs.FilterSpec) *processors.Resou
 		if f.Type != obs.FilterTypeOpenshiftLabels {
 			continue
 		}
-		resource := processors.NewResource("openshift_labels")
+		resource := processors.NewResource(idOpenshiftLabelsProcessor)
 		keys := make([]string, 0, len(f.OpenshiftLabels))
 		for key := range f.OpenshiftLabels {
 			keys = append(keys, key)

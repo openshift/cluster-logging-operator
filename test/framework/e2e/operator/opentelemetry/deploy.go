@@ -14,7 +14,7 @@ import (
 const (
 	// Namespace is where the Red Hat build of the OpenTelemetry operator is
 	// installed
-	Namespace = "openshift-opentelemetry-collector"
+	Namespace = "openshift-opentelemetry-operator"
 
 	// controllerManagerDeployment is the operator's controller deployment
 	controllerManagerDeployment = "opentelemetry-operator-controller-manager"
@@ -37,7 +37,7 @@ apiVersion: operators.coreos.com/v1
 kind: OperatorGroup
 metadata:
   name: opentelemetry-operator-group
-  namespace: openshift-opentelemetry-collector
+  namespace: openshift-opentelemetry-operator
 spec:
   targetNamespaces: [ ]
   upgradeStrategy: Default
@@ -47,7 +47,7 @@ apiVersion: operators.coreos.com/v1alpha1
 kind: Subscription
 metadata:
   name: opentelemetry-product
-  namespace: openshift-opentelemetry-collector
+  namespace: openshift-opentelemetry-operator
 spec:
   channel: stable
   name: opentelemetry-product

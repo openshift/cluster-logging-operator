@@ -19,3 +19,24 @@ type Operator struct {
 func ResourceAttribute(name string) string {
 	return fmt.Sprintf("resource[%q]", name)
 }
+
+// EnvRef returns the otelcol config expression that expands the given
+// environment variable when the collector evaluates the operator
+// configuration at runtime, e.g. EnvRef("NODE_NAME") is `${env:NODE_NAME}`
+func EnvRef(name string) string {
+	return fmt.Sprintf("${env:%s}", name)
+}
+
+// Configuration keys shared by the operator types
+const (
+	ConfigKeyFormat              = "format"
+	ConfigKeyTo                  = "to"
+	ConfigKeyFrom                = "from"
+	ConfigKeyField               = "field"
+	ConfigKeyValue               = "value"
+	ConfigKeyAddMetadataFromPath = "add_metadata_from_filepath"
+	ConfigKeyParseFrom           = "parse_from"
+	ConfigKeyLayoutType          = "layout_type"
+	ConfigKeyLayout              = "layout"
+	ConfigKeyRegex               = "regex"
+)

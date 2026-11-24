@@ -33,9 +33,12 @@ var _ = Describe("Input", func() {
 		Expect(err).To(BeNil())
 
 		yamlStr := string(data)
-		Expect(yamlStr).To(ContainSubstring("/var/log/pods/my-namespace_*/*/*.log"))
-		Expect(yamlStr).To(ContainSubstring("/var/log/pods/another-namespace_*/web-server/*.log"))
-		Expect(yamlStr).To(ContainSubstring("/var/log/pods/test-*_*/*/*.log"))
-		Expect(yamlStr).To(ContainSubstring("id: parser-crio"))
+		// rotated files remain visible (LOG-10476): includes are not
+		// restricted to *.log, only kubelet's in-progress *.tmp files are
+		// excluded
+		Expect(yamlStr).To(ContainSubstring("/var/log/pods/my-namespace_*/*/*"))
+		Expect(yamlStr).To(ContainSubstring("/var/log/pods/another-namespace_*/web-server/*"))
+		Expect(yamlStr).To(ContainSubstring("/var/log/pods/test-*_*/*/*"))
+		Expect(yamlStr).To(ContainSubstring("id: parse_container"))
 	})
 })

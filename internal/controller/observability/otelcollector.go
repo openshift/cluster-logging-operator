@@ -1,11 +1,11 @@
 package observability
 
 import (
-	"strings"
+	"context"
+	"fmt"
 
 	log "github.com/ViaQ/logerr/v2/log/static"
 	otelv1beta1 "github.com/open-telemetry/opentelemetry-operator/apis/v1beta1"
-	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	internalcontext "github.com/openshift/cluster-logging-operator/internal/api/context"
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
 	"github.com/openshift/cluster-logging-operator/internal/auth"
@@ -18,7 +18,10 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/utils"
 	"github.com/openshift/cluster-logging-operator/internal/utils/yaml"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	apiruntime "k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // ReconcileOpenTelemetryCollector creates or updates the OpenTelemetryCollector
@@ -73,12 +76,22 @@ func ReconcileOpenTelemetryCollector(fctx internalcontext.ForwarderContext, reso
 	}
 
 	// mount the node filesystem directories holding the log sources the
-	// forwarder's inputs read, mirroring the volumes the CLO-managed vector
-	// daemonset mounts. The forwarder's service account is already granted the
-	// CLO collector SCC, which permits hostPath volumes
-	sourceVolumes, sourceMounts := logSourceVolumes(fctx.Forwarder.Spec.Inputs)
-	volumes = append(volumes, sourceVolumes...)
-	volumeMounts = append(volumeMounts, sourceMounts...)
+	// forwarder's inputs read, shared with the CLO-managed vector daemonset
+	// (see common.LogSourceVolumes). The forwarder's service account is
+	// already granted the CLO collector SCC, which permits hostPath volumes
+	for _, source := range common.LogSourceVolumes(fctx.Forwarder.Spec.Inputs) {
+		volumes = append(volumes, corev1.Volume{
+			Name: source.Name,
+			VolumeSource: corev1.VolumeSource{
+				HostPath: &corev1.HostPathVolumeSource{Path: source.Path},
+			},
+		})
+		volumeMounts = append(volumeMounts, corev1.VolumeMount{
+			Name:      source.Name,
+			MountPath: source.Path,
+			ReadOnly:  true,
+		})
+	}
 
 	desired := otelruntime.NewOpenTelemetryCollector(fctx.Forwarder.Namespace, resourceNames.CommonName, runtime.Initialize, func(otelcol *otelv1beta1.OpenTelemetryCollector) {
 		runtime.SetCommonLabels(otelcol, constants.ComponentNameOtelc, resourceNames.ForwarderName, constants.CollectorName)
@@ -115,13 +128,13 @@ func ReconcileOpenTelemetryCollector(fctx internalcontext.ForwarderContext, reso
 				},
 				Env: []corev1.EnvVar{
 					{
-						Name: "NODE_NAME",
+						Name: common.OtelcEnvVarNodeName,
 						ValueFrom: &corev1.EnvVarSource{
 							FieldRef: &corev1.ObjectFieldSelector{FieldPath: "spec.nodeName"},
 						},
 					},
 					{
-						Name:  "OPENSHIFT_CLUSTER_ID",
+						Name:  common.OtelcEnvVarClusterUID,
 						Value: fctx.ClusterID,
 					},
 				},
@@ -132,47 +145,17 @@ func ReconcileOpenTelemetryCollector(fctx internalcontext.ForwarderContext, reso
 	return reconcile.OpenTelemetryCollector(fctx.Client, desired)
 }
 
-// logSourceVolumes returns the hostPath volumes and read-only mounts for the
-// node filesystem directories holding the log sources the inputs read. It
-// mirrors the source volumes the CLO-managed vector daemonset mounts
-func logSourceVolumes(inputs []obs.InputSpec) ([]corev1.Volume, []corev1.VolumeMount) {
-	inputTypes := internalobs.Inputs(inputs)
-	dirs := []string{}
-	if inputTypes.HasContainerSource() {
-		dirs = append(dirs, "/var/log/pods")
+// otelcCRDAvailable returns a non-nil error when the OpenTelemetryCollector
+// custom resource definition is not served by the cluster, which means the
+// OpenTelemetry operator (a deployment-order prerequisite of the otelc
+// collector implementation) is not installed
+func otelcCRDAvailable(k8sClient client.Client) error {
+	list := &otelv1beta1.OpenTelemetryCollectorList{}
+	if err := k8sClient.List(context.Background(), list, client.Limit(1)); err != nil {
+		if meta.IsNoMatchError(err) || apiruntime.IsNotRegisteredError(err) {
+			return fmt.Errorf("the opentelemetrycollectors.opentelemetry.io custom resource definition is not served: %w", err)
+		}
+		return err
 	}
-	if inputTypes.HasJournalSource() {
-		dirs = append(dirs, "/var/log/journal")
-	}
-	if inputTypes.HasAuditSource(obs.AuditSourceAuditd) {
-		dirs = append(dirs, "/var/log/audit")
-	}
-	if inputTypes.HasAuditSource(obs.AuditSourceKube) {
-		dirs = append(dirs, "/var/log/kube-apiserver")
-	}
-	if inputTypes.HasAuditSource(obs.AuditSourceOpenShift) {
-		dirs = append(dirs, "/var/log/openshift-apiserver", "/var/log/oauth-server", "/var/log/oauth-apiserver")
-	}
-	if inputTypes.HasAuditSource(obs.AuditSourceOVN) {
-		dirs = append(dirs, "/var/log/ovn")
-	}
-
-	volumes := make([]corev1.Volume, 0, len(dirs))
-	mounts := make([]corev1.VolumeMount, 0, len(dirs))
-	for _, dir := range dirs {
-		// volume names must be DNS-1123; use the path with slashes stripped
-		name := strings.ReplaceAll(strings.Trim(dir, "/"), "/", "-")
-		volumes = append(volumes, corev1.Volume{
-			Name: name,
-			VolumeSource: corev1.VolumeSource{
-				HostPath: &corev1.HostPathVolumeSource{Path: dir},
-			},
-		})
-		mounts = append(mounts, corev1.VolumeMount{
-			Name:      name,
-			MountPath: dir,
-			ReadOnly:  true,
-		})
-	}
-	return volumes, mounts
+	return nil
 }

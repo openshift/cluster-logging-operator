@@ -9,19 +9,16 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/utils"
 )
 
-// valuePath resolves a ValueReference for the otelc collector: configmap
-// references use the OpenTelemetry operator's mount convention, secret
-// references use the well-known collector secrets directory mounted by the
-// ClusterLogForwarder controller
+// valuePath resolves a ValueReference for the otelc collector. Secret
+// references resolve through the shared helpers.ValuePath (unquoted); only
+// the configmap branch is otelc-specific, using the OpenTelemetry operator's
+// mount convention instead of the vector configmap directory
 func valuePath(resource *obs.ValueReference) string {
 	if resource == nil {
 		return ""
 	}
 	if resource.SecretName != "" {
-		return helpers.SecretPath(&obs.SecretReference{
-			SecretName: resource.SecretName,
-			Key:        resource.Key,
-		}, "%s")
+		return helpers.ValuePath(resource, "%s")
 	}
 	if resource.ConfigMapName != "" {
 		return collectorcommon.OtelConfigMapPath(resource.ConfigMapName, resource.Key)

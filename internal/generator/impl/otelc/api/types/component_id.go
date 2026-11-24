@@ -7,7 +7,7 @@ import "strings"
 // Examples:
 //   - "file_log" returns ("file_log", "")
 //   - "file_log/containers" returns ("file_log", "containers")
-//   - "otlphttp/loki" returns ("otlphttp", "loki")
+//   - "otlp_http/loki" returns ("otlp_http", "loki")
 func ParseComponentID(id string) (componentType, name string) {
 	if idx := strings.Index(id, "/"); idx != -1 {
 		return id[:idx], id[idx+1:]

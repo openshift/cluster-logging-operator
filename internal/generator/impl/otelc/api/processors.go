@@ -38,7 +38,7 @@ func decodeProcessor(processorType, processorID string, node *yaml.Node) (types.
 	case types.ProcessorTypeK8sAttributes:
 		var p processors.K8sAttributes
 		if err := node.Decode(&p); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal k8sattributes processor %s: %w", processorID, err)
+			return nil, fmt.Errorf("failed to unmarshal k8s_attributes processor %s: %w", processorID, err)
 		}
 		return &p, nil
 	case types.ProcessorTypeResource:

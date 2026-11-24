@@ -159,7 +159,7 @@ full vector feature matrix). The status column uses:
 |Protected collector service accounts|Supported|The ValidatingAdmissionPolicy permits the OpenTelemetry operator to create workloads for custom resources deployed by an authorized forwarder
 |Checkpointing|Not supported|File offsets are in-memory only; on restart, files are read from the end and records written while the collector was down are lost (vector persists checkpoints and resumes from the last read position). The `file_storage` extension is not configured
 |Durable output buffering|Not supported|Exporter queues are in-memory only; there is no disk buffer equivalent to vector's `AtLeastOnce` delivery mode. The `file_storage` extension is not configured
-|Delivery tuning|Not supported|Delivery modes are not applied
+|Delivery tuning|Partial|Retry duration tuning (min/maxRetryDuration) is honored; compression is honored. Delivery modes are not durable: AtLeastOnce enables the in-memory sending queue and retries, but durable delivery requires the file_storage extension (a gap). maxWrite has no exporter equivalent (a gap)
 |Rate limiting|Not supported|Input and output rate limits are not applied
 |Metrics and alerting|Not supported|Collector metrics endpoints and dashboards are not wired to cluster monitoring
 |Network policy|Not supported|The collector network policy feature is not applied to the OpenTelemetry operator managed workload

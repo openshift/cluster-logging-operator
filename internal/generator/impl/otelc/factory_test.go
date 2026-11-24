@@ -58,7 +58,7 @@ var _ = Describe("Testing Complete Config Generation", func() {
 		}
 	)
 
-	DescribeTable("Generate full vector config", func(expFile string, op framework.Options, spec obs.ClusterLogForwarderSpec) {
+	DescribeTable("Generate full otelc config", func(expFile string, op framework.Options, spec obs.ClusterLogForwarderSpec) {
 		format.MaxLength = 0
 		exp, err := expContent.ReadFile(expFile)
 		if err != nil {

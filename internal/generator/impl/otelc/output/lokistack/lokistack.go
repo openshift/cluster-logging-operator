@@ -6,15 +6,15 @@ import (
 
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
-	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/internal/generator/forwarder/output/lokistack"
-	"github.com/openshift/cluster-logging-operator/internal/generator/framework"
 	"github.com/openshift/cluster-logging-operator/internal/generator/helpers"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/exporters"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/extensions"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/types"
+	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/helpers/auth"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/helpers/tls"
+	clftuning "github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/output/tuning"
 	"github.com/openshift/cluster-logging-operator/internal/utils"
 )
 
@@ -35,7 +35,7 @@ func New(id string, o obs.OutputSpec, inputSpecs []obs.InputSpec, secrets intern
 	// Create bearertokenauth extension if needed
 	var authExt *extensions.BearerTokenAuth
 	if o.LokiStack.Authentication != nil && o.LokiStack.Authentication.Token != nil {
-		authExt = newBearerTokenAuthExtension(id, o.LokiStack.Authentication.Token, op)
+		authExt = auth.NewBearerTokenAuthExtension(id, o.LokiStack.Authentication.Token, op)
 		if authExt != nil {
 			exts.Add(authExt)
 		}
@@ -52,22 +52,6 @@ func New(id string, o obs.OutputSpec, inputSpecs []obs.InputSpec, secrets intern
 	}
 
 	return exportersMap, exts
-}
-
-func newBearerTokenAuthExtension(outputID string, token *obs.BearerToken, op utils.Options) *extensions.BearerTokenAuth {
-	switch token.From {
-	case obs.BearerTokenFromServiceAccount:
-		if name, found := utils.GetOption[string](op, framework.OptionServiceAccountTokenSecretName, ""); found {
-			tokenPath := internalobs.SecretPath(name, constants.TokenKey, "%s")
-			return extensions.NewBearerTokenAuth(outputID, tokenPath)
-		}
-	case obs.BearerTokenFromSecret:
-		if token.Secret != nil {
-			tokenPath := internalobs.SecretPath(token.Secret.Name, token.Secret.Key, "%s")
-			return extensions.NewBearerTokenAuth(outputID, tokenPath)
-		}
-	}
-	return nil
 }
 
 // generateExporterForTenant creates an OTLPHTTP exporter configured for a specific tenant.
@@ -123,15 +107,19 @@ func applyLokiTuning(exporter *exporters.OtlpHttp, tuning *obs.LokiTuningSpec) {
 		}
 	}
 
-	// Apply delivery mode (batch vs simple)
-	if tuning.DeliveryMode == obs.DeliveryModeAtLeastOnce {
-		exporter.RetryOnFailure = &types.RetrySettings{
-			Enabled:         true,
-			InitialInterval: "5s",
-			MaxInterval:     "30s",
-			MaxElapsedTime:  "5m",
-		}
+	// Map the shared retry duration tuning
+	clftuning.Apply(exporter, &tuning.BaseOutputTuningSpec)
 
+	// Apply delivery mode: AtLeastOnce enables the (in-memory) sending queue
+	// and retries. Durable delivery is still a gap: it requires the
+	// file_storage extension to persist the queue
+	if tuning.DeliveryMode == obs.DeliveryModeAtLeastOnce {
+		if exporter.RetryOnFailure == nil {
+			exporter.RetryOnFailure = &types.RetrySettings{
+				Enabled:        true,
+				MaxElapsedTime: "5m",
+			}
+		}
 		exporter.SendingQueue = &types.QueueSettings{
 			Enabled:      true,
 			NumConsumers: 10,

@@ -463,15 +463,15 @@ var _ = Describe("Factory#Daemonset", func() {
 			Context("and mounting volumes", func() {
 				It("should mount host path volumes", func() {
 					Expect(podSpec.Volumes).To(IncludeVolume(v1.Volume{
-						Name: sourcePodsName,
+						Name: common.SourcePodsName,
 						VolumeSource: v1.VolumeSource{
 							HostPath: &v1.HostPathVolumeSource{
-								Path: sourcePodsPath}}}))
+								Path: common.SourcePodsPath}}}))
 					Expect(podSpec.Volumes).To(IncludeVolume(v1.Volume{
-						Name: sourceOAuthServerName,
+						Name: common.SourceOAuthServerName,
 						VolumeSource: v1.VolumeSource{
 							HostPath: &v1.HostPathVolumeSource{
-								Path: sourceOAuthServerPath}}}))
+								Path: common.SourceOAuthServerPath}}}))
 					Expect(podSpec.Volumes).To(HaveLen(16))
 				})
 
@@ -633,7 +633,7 @@ var _ = Describe("Factory#Deployment", func() {
 			Context("and mounting volumes", func() {
 				It("should not mount host path or sa token volumes", func() {
 					Expect(podSpec.Volumes).NotTo(ContainElement(v1.Volume{Name: saTokenVolumeName, VolumeSource: v1.VolumeSource{Projected: &v1.ProjectedVolumeSource{Sources: []v1.VolumeProjection{saToken}}}}))
-					Expect(podSpec.Volumes).NotTo(ContainElement(v1.Volume{Name: sourcePodsName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourcePodsPath}}}))
+					Expect(podSpec.Volumes).NotTo(ContainElement(v1.Volume{Name: common.SourcePodsName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: common.SourcePodsPath}}}))
 					Expect(podSpec.Volumes).To(HaveLen(5))
 				})
 			})

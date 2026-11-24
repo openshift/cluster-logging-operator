@@ -2,7 +2,6 @@ package observability
 
 import (
 	"regexp"
-	"sort"
 
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	"github.com/openshift/cluster-logging-operator/internal/utils/sets"
@@ -75,11 +74,7 @@ func (inputs Inputs) InputTypes() []obs.InputType {
 	for _, i := range inputs {
 		types.Insert(i.Type)
 	}
-	typesList := types.UnsortedList()
-	sort.Slice(typesList, func(i, j int) bool {
-		return typesList[i].String() < typesList[j].String()
-	})
-	return typesList
+	return types.SortedList()
 }
 
 // InputSources returns a unique set of input sources based upon the input type
@@ -211,40 +206,33 @@ func (auditSources AuditSources) AsStrings() (result []string) {
 // for an output based on the input types being forwarded to it.
 // Returns a slice of tenant names as strings.
 func (inputs Inputs) DetermineTenants() []string {
-	tenantsSet := map[string]struct{}{}
+	tenants := set.New[string]()
 
 	for _, inputSpec := range inputs {
 		switch inputSpec.Type {
 		case obs.InputTypeApplication:
-			tenantsSet[string(obs.InputTypeApplication)] = struct{}{}
+			tenants.Insert(obs.InputTypeApplication.String())
 			// If application includes infrastructure namespaces, add infrastructure tenant
 			if IncludesInfraNamespace(inputSpec.Application) {
-				tenantsSet[string(obs.InputTypeInfrastructure)] = struct{}{}
+				tenants.Insert(obs.InputTypeInfrastructure.String())
 			}
 		case obs.InputTypeAudit:
-			tenantsSet[string(obs.InputTypeAudit)] = struct{}{}
+			tenants.Insert(obs.InputTypeAudit.String())
 		case obs.InputTypeInfrastructure:
-			tenantsSet[string(obs.InputTypeInfrastructure)] = struct{}{}
+			tenants.Insert(obs.InputTypeInfrastructure.String())
 		case obs.InputTypeReceiver:
-			tenantsSet[getTenantForReceiver(inputSpec.Receiver.Type)] = struct{}{}
+			tenants.Insert(getTenantForReceiver(inputSpec.Receiver.Type))
 		}
 	}
 
-	// Convert set to sorted slice for deterministic output
-	tenants := make([]string, 0, len(tenantsSet))
-	for tenant := range tenantsSet {
-		tenants = append(tenants, tenant)
-	}
-	sort.Strings(tenants)
-
-	return tenants
+	return tenants.SortedList()
 }
 
 // getTenantForReceiver maps receiver types to tenants for LokiStack.
 // HTTP receivers are treated as audit logs, others as infrastructure.
 func getTenantForReceiver(receiverType obs.ReceiverType) string {
 	if receiverType == obs.ReceiverTypeHTTP {
-		return string(obs.InputTypeAudit)
+		return obs.InputTypeAudit.String()
 	}
-	return string(obs.InputTypeInfrastructure)
+	return obs.InputTypeInfrastructure.String()
 }

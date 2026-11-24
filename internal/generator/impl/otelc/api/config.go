@@ -1,6 +1,6 @@
 package api
 
-// Config represents a configuration for the OpenTelementryContrib collector
+// Config represents a configuration for the OpenTelemetryContrib collector
 type Config struct {
 	Extensions Extensions `yaml:"extensions,omitempty"`
 

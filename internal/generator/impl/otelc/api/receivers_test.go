@@ -69,11 +69,11 @@ operators:
 	Context("Receivers Map", func() {
 		It("should unmarshal multiple receivers from YAML", func() {
 			yamlData := `
-filelog/app:
+file_log/app:
   include:
     - /var/log/app/*.log
   start_at: beginning
-filelog/system:
+file_log/system:
   include:
     - /var/log/system/*.log
   start_at: end
@@ -84,14 +84,14 @@ filelog/system:
 			Expect(err).To(BeNil())
 			Expect(receiversMap).To(HaveLen(2))
 
-			appReceiver, ok := receiversMap["filelog/app"]
+			appReceiver, ok := receiversMap["file_log/app"]
 			Expect(ok).To(BeTrue())
 			appFileLog, ok := appReceiver.(*receivers.FileLog)
 			Expect(ok).To(BeTrue())
 			Expect(appFileLog.Include).To(Equal([]string{"/var/log/app/*.log"}))
 			Expect(appFileLog.StartAt).To(Equal("beginning"))
 
-			sysReceiver, ok := receiversMap["filelog/system"]
+			sysReceiver, ok := receiversMap["file_log/system"]
 			Expect(ok).To(BeTrue())
 			sysFileLog, ok := sysReceiver.(*receivers.FileLog)
 			Expect(ok).To(BeTrue())

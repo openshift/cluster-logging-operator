@@ -20,15 +20,15 @@ var _ = Describe("Component ID", func() {
 			Expect(name).To(Equal("containers"))
 		})
 
-		It("should parse otlphttp type only", func() {
-			componentType, name := types.ParseComponentID("otlphttp")
-			Expect(componentType).To(Equal("otlphttp"))
+		It("should parse otlp_http type only", func() {
+			componentType, name := types.ParseComponentID("otlp_http")
+			Expect(componentType).To(Equal("otlp_http"))
 			Expect(name).To(Equal(""))
 		})
 
-		It("should parse otlphttp with name", func() {
-			componentType, name := types.ParseComponentID("otlphttp/loki")
-			Expect(componentType).To(Equal("otlphttp"))
+		It("should parse otlp_http with name", func() {
+			componentType, name := types.ParseComponentID("otlp_http/loki")
+			Expect(componentType).To(Equal("otlp_http"))
 			Expect(name).To(Equal("loki"))
 		})
 
@@ -50,14 +50,14 @@ var _ = Describe("Component ID", func() {
 			Expect(result).To(Equal("file_log/containers"))
 		})
 
-		It("should create otlphttp ID from type only", func() {
-			result := types.MakeComponentID("otlphttp", "")
-			Expect(result).To(Equal("otlphttp"))
+		It("should create otlp_http ID from type only", func() {
+			result := types.MakeComponentID("otlp_http", "")
+			Expect(result).To(Equal("otlp_http"))
 		})
 
-		It("should create otlphttp ID from type with name", func() {
-			result := types.MakeComponentID("otlphttp", "loki")
-			Expect(result).To(Equal("otlphttp/loki"))
+		It("should create otlp_http ID from type with name", func() {
+			result := types.MakeComponentID("otlp_http", "loki")
+			Expect(result).To(Equal("otlp_http/loki"))
 		})
 	})
 
@@ -76,17 +76,17 @@ var _ = Describe("Component ID", func() {
 			Expect(parsedName).To(Equal("containers"))
 		})
 
-		It("should preserve otlphttp type-only IDs", func() {
-			id := types.MakeComponentID("otlphttp", "")
+		It("should preserve otlp_http type-only IDs", func() {
+			id := types.MakeComponentID("otlp_http", "")
 			parsedType, parsedName := types.ParseComponentID(id)
-			Expect(parsedType).To(Equal("otlphttp"))
+			Expect(parsedType).To(Equal("otlp_http"))
 			Expect(parsedName).To(Equal(""))
 		})
 
-		It("should preserve otlphttp with name IDs", func() {
-			id := types.MakeComponentID("otlphttp", "loki")
+		It("should preserve otlp_http with name IDs", func() {
+			id := types.MakeComponentID("otlp_http", "loki")
 			parsedType, parsedName := types.ParseComponentID(id)
-			Expect(parsedType).To(Equal("otlphttp"))
+			Expect(parsedType).To(Equal("otlp_http"))
 			Expect(parsedName).To(Equal("loki"))
 		})
 	})

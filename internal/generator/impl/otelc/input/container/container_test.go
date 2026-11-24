@@ -18,25 +18,22 @@ var _ = Describe("Container Input Operators", func() {
 				"application")
 
 			// Verify we have all expected operators
-			Expect(ops).To(HaveLen(15))
+			Expect(ops).To(HaveLen(12))
 
 			// Verify operator IDs in order
 			expectedIDs := []string{
-				"parser-crio",
-				"extract_metadata_from_filepath",
-				"move_log_to_body",
-				"set_iostream",
-				"move_namespace_to_resource",
-				"move_pod_name_to_resource",
-				"move_pod_uid_to_resource",
-				"move_container_name_to_resource",
-				"remove_restartcount",
+				"parse_container",
 				"remove_logtag",
-				"remove_time",
+				"copy_namespace_compat",
+				"copy_pod_name_compat",
+				"copy_container_name_compat",
 				"add_node_name",
 				"add_cluster_uid",
 				"add_log_source",
 				"add_log_type",
+				"add_log_type_compat",
+				"add_log_source_compat",
+				"add_cluster_id_compat",
 			}
 
 			for i, expectedID := range expectedIDs {
@@ -56,35 +53,36 @@ var _ = Describe("Container Input Operators", func() {
 			yamlStr := string(data)
 
 			// Verify key components are present
-			Expect(yamlStr).To(ContainSubstring("type: regex_parser"))
-			Expect(yamlStr).To(ContainSubstring("id: parser-crio"))
-			Expect(yamlStr).To(ContainSubstring("type: move"))
+			Expect(yamlStr).To(ContainSubstring("type: container"))
+			Expect(yamlStr).To(ContainSubstring("format: crio"))
 			Expect(yamlStr).To(ContainSubstring("type: remove"))
+			Expect(yamlStr).To(ContainSubstring("type: copy"))
+			Expect(yamlStr).To(ContainSubstring("type: add"))
+			// the deprecated ViaQ compatibility names mirror the k8s.*
+			// resource attributes the container parser derives
 			Expect(yamlStr).To(ContainSubstring("k8s.namespace.name"))
 			Expect(yamlStr).To(ContainSubstring("k8s.pod.name"))
 			Expect(yamlStr).To(ContainSubstring("k8s.container.name"))
-			Expect(yamlStr).To(ContainSubstring("log.iostream"))
+			Expect(yamlStr).To(ContainSubstring("kubernetes.namespace_name"))
+			Expect(yamlStr).To(ContainSubstring("kubernetes.pod_name"))
+			Expect(yamlStr).To(ContainSubstring("kubernetes.container_name"))
 		})
 
-		It("should create proper CRI-O regex pattern", func() {
+		It("should configure the container parser for CRI-O with file path metadata", func() {
 			ops := container.NewOperators("cluster-123",
 				"",
 				"container",
 				"application")
 
-			// First operator should be the CRI-O parser
-			Expect(ops[0].Type).To(Equal(operators.OperatorTypeRegexParser))
-			Expect(ops[0].ID).To(Equal("parser-crio"))
+			// First operator should be the container parser
+			Expect(ops[0].Type).To(Equal(operators.OperatorTypeContainer))
+			Expect(ops[0].ID).To(Equal("parse_container"))
 
 			config := ops[0].Config
-			Expect(config).To(HaveKey("regex"))
-			regex := config["regex"].(string)
-
-			// Verify regex captures time, stream, logtag, and log
-			Expect(regex).To(ContainSubstring("(?P<time>"))
-			Expect(regex).To(ContainSubstring("(?P<stream>stdout|stderr)"))
-			Expect(regex).To(ContainSubstring("(?P<logtag>"))
-			Expect(regex).To(ContainSubstring("(?P<log>"))
+			Expect(config).To(HaveKeyWithValue("format", "crio"))
+			// the k8s.* resource attributes are derived from the log file
+			// path rather than parsed with a regex
+			Expect(config).To(HaveKeyWithValue("add_metadata_from_filepath", true))
 		})
 	})
 

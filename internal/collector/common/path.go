@@ -4,22 +4,19 @@ import (
 	"path/filepath"
 	"strings"
 
+	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
 	"github.com/openshift/cluster-logging-operator/internal/constants"
 )
 
-// SecretPath is the path for any secret visible to the collector
+// SecretPath is the path for any secret visible to the collector. It
+// forwards to the single implementation in internal/api/observability
 func SecretPath(secretName string, file string) string {
-	return filepath.Join(constants.CollectorSecretsDir, secretName, file)
+	return internalobs.SecretPath(secretName, file, "%s")
 }
 
 // SecretBasePath is the path for any secret visible to the collector
 func SecretBasePath(secretName string) string {
 	return filepath.Join(constants.CollectorSecretsDir, secretName)
-}
-
-// ConfigMapPath is the path for any configmap visible to the collector
-func ConfigMapPath(name string, file string) string {
-	return filepath.Join(constants.ConfigMapBaseDir, name, file)
 }
 
 // ConfigMapBasePath is the path for any configmap visible to the collector

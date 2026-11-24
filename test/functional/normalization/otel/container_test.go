@@ -131,6 +131,8 @@ var _ = Describe("[Functional][Normalization][OTLP] container logs conform to th
 			allowed = append(allowed, otlp.OpenshiftLabelPrefix+key)
 		}
 		allowed = append(allowed,
+			// derived from the log file path by the container parser
+			otlp.K8sContainerRestartCount,
 			// deprecated compatibility attributes
 			otlp.LogSource,
 			otlp.LogType,

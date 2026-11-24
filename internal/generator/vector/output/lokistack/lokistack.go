@@ -7,8 +7,7 @@ import (
 	log "github.com/ViaQ/logerr/v2/log/static"
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	"github.com/openshift/cluster-logging-operator/internal/api/observability"
-	"github.com/openshift/cluster-logging-operator/internal/generator/forwarder/adapters"
-	"github.com/openshift/cluster-logging-operator/internal/generator/helpers"
+	"github.com/openshift/cluster-logging-operator/internal/generator/vector/adapters"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/api"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/api/transforms"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/api/types"
@@ -31,7 +30,7 @@ func New(id string, o *adapters.Output, inputs []string, secrets observability.S
 
 	// Add trace context extraction remap if data model is OpenTelemetry as top level remap
 	if o.LokiStack != nil && o.LokiStack.DataModel == obs.LokiStackDataModelOpenTelemetry {
-		transformTraceContextID := helpers.MakeID(id, "trace", "context")
+		transformTraceContextID := vectorhelpers.MakeID(id, "trace", "context")
 		tfs[transformTraceContextID] = otlp.TransformTraceContext(inputs)
 		inputs = []string{transformTraceContextID}
 	}
@@ -39,12 +38,12 @@ func New(id string, o *adapters.Output, inputs []string, secrets observability.S
 	inputSpecs := clfSpec.InputSpecsTo(o.OutputSpec)
 	tenantsList := observability.Inputs(inputSpecs).DetermineTenants()
 	tenants := sets.NewString(tenantsList...)
-	routeID := helpers.MakeID(id, "route")
+	routeID := vectorhelpers.MakeID(id, "route")
 	tfs[routeID] = transforms.NewRoute(func(r *transforms.Route) {
 		r.Routes = buildRoutes(tenants)
 	}, inputs...)
 
-	tfs[helpers.MakeID(routeID, transforms.Unmatched)] = metrics.NewUnmatched(routeID, op, map[string]string{
+	tfs[vectorhelpers.MakeID(routeID, transforms.Unmatched)] = metrics.NewUnmatched(routeID, op, map[string]string{
 		"output_type": strings.ToLower(obs.OutputTypeLokiStack.String()),
 	})
 
@@ -70,7 +69,7 @@ func buildRoutes(tenants *sets.String) map[string]string {
 func generateSinkForTenant(id, routeID, inputType string, o obs.OutputSpec, inputSpecs []obs.InputSpec,
 	secrets observability.Secrets, op utils.Options) (string, types.Sink, api.Transforms) {
 
-	outputID := helpers.MakeID(id, inputType)
+	outputID := vectorhelpers.MakeID(id, inputType)
 	migratedOutput := GenerateOutput(o, inputType)
 	log.V(4).Info("migrated lokistack output", "spec", migratedOutput)
 

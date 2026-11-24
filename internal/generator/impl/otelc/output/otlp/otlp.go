@@ -6,6 +6,7 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/generator/forwarder/adapters"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/exporters"
+	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/output/tuning"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -27,8 +28,12 @@ func New(o *adapters.Output, secrets map[string]*corev1.Secret) (exportersMap ap
 	// base endpoint (e.g. http://host:4318/v1/logs -> http://host:4318)
 	endpoint := strings.TrimSuffix(o.OTLP.URL, "/v1/logs")
 	otlphttp := exporters.NewOtlpHttp(o.Name, endpoint)
-	if o.OTLP.Tuning != nil && o.OTLP.Tuning.Compression != "" {
-		otlphttp.Compression = o.OTLP.Tuning.Compression
+	if o.OTLP.Tuning != nil {
+		if o.OTLP.Tuning.Compression != "" {
+			otlphttp.Compression = o.OTLP.Tuning.Compression
+		}
+		// map the shared retry duration tuning
+		tuning.Apply(otlphttp, &o.OTLP.Tuning.BaseOutputTuningSpec)
 	}
 
 	// TODO: map o.OTLP.Authentication (basic/bearer) to headers or the

@@ -131,7 +131,7 @@ func (e *OtlpHttp) ExporterType() types.ExporterType {
 }
 
 // NewOtlpHttp creates a new OtlpHttp exporter with the given name and endpoint
-// If name is empty, the exporter ID will be just the type ("otlphttp")
+// If name is empty, the exporter ID will be just the type ("otlp_http")
 // If name is provided, the exporter ID will be "otlphttp/name"
 // For Loki v3+, use the OTLP endpoint: http://loki:3100/otlp
 func NewOtlpHttp(name, endpoint string) *OtlpHttp {

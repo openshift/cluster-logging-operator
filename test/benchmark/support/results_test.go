@@ -102,12 +102,11 @@ func TestSuiteResultRoundTrip(t *testing.T) {
 
 func TestResolveCeiling(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "singlecontainer-results.json")
 	artifact := SuiteResult{Suite: "singlecontainer", Ceiling: 4000}
-	if _, err := artifact.Write(dir); err != nil {
+	written, err := artifact.Write(dir)
+	if err != nil {
 		t.Fatalf("Write() error: %v", err)
 	}
-	written := filepath.Join(dir, "benchmark", "singlecontainer-results.json")
 
 	t.Run("env wins over artifact", func(t *testing.T) {
 		got, err := ResolveCeiling(2000, written)
@@ -130,7 +129,8 @@ func TestResolveCeiling(t *testing.T) {
 	})
 
 	t.Run("missing artifact and env unset is an error", func(t *testing.T) {
-		_, err := ResolveCeiling(0, path)
+		missingPath := filepath.Join(t.TempDir(), "benchmark", "singlecontainer-results.json")
+		_, err := ResolveCeiling(0, missingPath)
 		if err == nil {
 			t.Fatal("ResolveCeiling(0, missing) returned nil error")
 		}
@@ -139,6 +139,20 @@ func TestResolveCeiling(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "singlecontainer") {
 			t.Errorf("error %q does not mention running singlecontainer first", err)
+		}
+	})
+
+	t.Run("artifact with zero ceiling and env unset is an error", func(t *testing.T) {
+		zeroPath, err := SuiteResult{Suite: "singlecontainer", Ceiling: 0}.Write(t.TempDir())
+		if err != nil {
+			t.Fatalf("Write() error: %v", err)
+		}
+		_, err = ResolveCeiling(0, zeroPath)
+		if err == nil {
+			t.Fatal("ResolveCeiling(0, zero-ceiling artifact) returned nil error")
+		}
+		if !strings.Contains(err.Error(), "BENCHMARK_CEILING") {
+			t.Errorf("error %q does not mention BENCHMARK_CEILING", err)
 		}
 	})
 }

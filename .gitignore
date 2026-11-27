@@ -1,6 +1,6 @@
 test.cov
 coverage.html
-benchmark*/
+/benchmark*/
 .make
 **/.kube/*
 Dockerfile.local

@@ -29,13 +29,21 @@ type PayloadConfigDoc struct {
 
 // NewPayloadConfigDoc returns the level-mix payload config: six log-format
 // families weighted klog .40, logfmt .20, json .15, timestamp .10, keyword .10,
-// plain .05. Every message ends with the loader/seq identifiers.
+// plain .05. The klog and logfmt families split their weight across severity
+// variants so every level-detection path is exercised. Every message ends
+// with the loader/seq identifiers.
 func NewPayloadConfigDoc(seed int64) PayloadConfigDoc {
 	return PayloadConfigDoc{
 		Seed: seed,
 		Templates: []PayloadTemplate{
-			{Weight: 0.40, Message: `I0920 14:22:00.089385 1 scheduler.go:592] "Successfully bound pod to node"` + idSuffix},
-			{Weight: 0.20, Message: `level=warn ts=2026-11-27T10:00:00Z logger=auth.provider msg="connection refused to 10.0.0.5:8080"` + idSuffix},
+			{Weight: 0.10, Message: `I0920 14:22:00.089385 1 scheduler.go:592] "Successfully bound pod to node"` + idSuffix},
+			{Weight: 0.10, Message: `W0920 14:22:00.089385 1 reflector.go:324] watch of *v1.ConfigMap ended with: too old resource version` + idSuffix},
+			{Weight: 0.10, Message: `E0920 14:22:00.089385 1 authentication.go:53] Unable to authenticate the request: invalid bearer token` + idSuffix},
+			{Weight: 0.10, Message: `F0920 14:22:00.089385 1 pod_workers.go:965] Error syncing pod, skipping invalidation` + idSuffix},
+			{Weight: 0.05, Message: `level=warn ts=2026-11-27T10:00:00Z logger=auth.provider msg="connection refused to 10.0.0.5:8080"` + idSuffix},
+			{Weight: 0.05, Message: `level=info ts=2026-11-27T10:00:00Z logger=http.client msg="request completed with status 200"` + idSuffix},
+			{Weight: 0.05, Message: `level=debug ts=2026-11-27T10:00:00Z logger=pool.manager msg="connection acquired in 12ms"` + idSuffix},
+			{Weight: 0.05, Message: `level=error ts=2026-11-27T10:00:00Z logger=queue.dispatch msg="retry exhausted for job 4711"` + idSuffix},
 			{Weight: 0.15, Message: `{"level":"info","logger":"http.client","msg":"request completed with status 200"}` + idSuffix},
 			{Weight: 0.10, Message: `2026-11-27 10:00:00.123 ERROR com.example.app - processing request took 42ms` + idSuffix},
 			{Weight: 0.10, Message: `Apr 24 15:02:47 fedora gnome-session-binary[3056]: GnomeDesktop-WARNING: Could not create transient scope` + idSuffix},

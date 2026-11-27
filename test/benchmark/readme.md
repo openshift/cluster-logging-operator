@@ -5,7 +5,15 @@ Two ginkgo suites measure the viaq v1 container pipeline on a live cluster:
 - `singlecontainer/` steps a single loader up through `BENCHMARK_RATES` and records CPU, memory and loss to find the throughput ceiling.
 - `horizontal/` divides that ceiling across N loaders (`BENCHMARK_LOADERS`) and asserts loss stays within `BENCHMARK_MAX_LOSS_RATIO`.
 
-Both are skipped unless `RUN_BENCHMARK_TESTS=true`.
+Both are skipped unless `RUN_BENCHMARK_TESTS=true`. Every spec also carries the
+ginkgo label `benchmark`: select the suites with `--ginkgo.label-filter=benchmark`
+(`--label-filter=benchmark` with the ginkgo CLI) or exclude them from a broader
+run with `'!benchmark'`.
+
+Runs need **cluster-admin**: the collector runs as a privileged pod with
+hostPath mounts of `/var/log/pods` and `/var/log/containers`, the test namespace
+is labeled `openshift.io/cluster-monitoring=true`, and metrics are read from
+thanos-querier with a service-account token.
 
 ## Running
 
@@ -40,4 +48,18 @@ Written as JSON to `$ARTIFACT_DIR/benchmark/<suite>-results.json`
 (`singlecontainer-results.json`, `horizontal-results.json`); the rung table is
 printed to the test output.
 
-Resource figures can be zero when the run window is shorter than the metrics scrape interval; the suites now fail such rungs. Use a `BENCHMARK_RUN_DURATION` of at least ~45s.
+Each rung waits until collector metrics are available (up to 3m after deploy)
+before releasing the loaders, and samples CPU/memory over the emission window
+only. Prometheus (thanos-querier) is tried on every sample; a sample that
+prometheus cannot serve is taken from `oc adm top` instead, and the rung's
+`source` names the backend of its last sample. A rung with no resource samples
+fails.
+
+Use the default `BENCHMARK_RUN_DURATION` of `2m`; 90s is the practical floor.
+Shorter windows yield only a handful of prometheus data points (cAdvisor is
+scraped every 15-30s), so CPU/memory figures become noisy.
+
+`sent` is each loader's own emitted count. If a loader's count cannot be read,
+`rate x duration` is used instead, a warning is logged, and the rung is marked
+`sentEstimated` in the artifact (`(sent estimated)` in the table): treat its loss
+figure as overstated.

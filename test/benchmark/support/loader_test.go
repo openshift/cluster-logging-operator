@@ -1,6 +1,7 @@
 package support
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -15,7 +17,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-func TestLoaderScriptEmitsAtRateAndStaysAlive(t *testing.T) {
+func TestLoaderScriptWaitsForStartThenEmitsAtRateAndStaysAlive(t *testing.T) {
 	dir := t.TempDir()
 	corpus := filepath.Join(dir, "corpus.log")
 	script := filepath.Join(dir, "run.sh")
@@ -26,10 +28,15 @@ func TestLoaderScriptEmitsAtRateAndStaysAlive(t *testing.T) {
 	if err := os.WriteFile(script, []byte(LoaderScript()), 0755); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.Remove("/tmp/sent-3")
+	sentFile := filepath.Join("/tmp", "sent-3")
+	_ = os.Remove(sentFile)
+	_ = os.Remove(StartSignalPath)
+	defer func() { _ = os.Remove(StartSignalPath) }()
+
 	cmd := exec.Command("sh", script)
 	cmd.Env = append(os.Environ(), "LINES_PER_SEC=50", "DURATION_SEC=2", "LOADER_ID=3", "CORPUS="+corpus, "TMPDIR="+dir)
-	// stdout goes to a file (not a pipe) so the orphaned sleep child cannot block Wait after kill
+	// own process group so the kill below also reaps the script's sleep child
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	outFile := filepath.Join(dir, "out.log")
 	f, err := os.Create(outFile)
 	if err != nil {
@@ -42,15 +49,43 @@ func TestLoaderScriptEmitsAtRateAndStaysAlive(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
+	defer func() {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		<-done
+	}()
 
+	// Before the start signal: alive, nothing emitted, no sent file.
+	select {
+	case err := <-done:
+		t.Fatalf("script exited while waiting for the start signal: %v", err)
+	case <-time.After(2500 * time.Millisecond):
+	}
+	if outBytes, _ := os.ReadFile(outFile); len(outBytes) != 0 {
+		t.Fatalf("script emitted %d bytes before %s existed", len(outBytes), StartSignalPath)
+	}
+	if _, err := os.Stat(sentFile); err == nil {
+		t.Fatalf("sent file written before the start signal")
+	}
+
+	if err := os.WriteFile(StartSignalPath, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Release latency (<=1s) + 2s window + final sleep: allow up to 8s.
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		if _, err := os.Stat(sentFile); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sent-count file never appeared after the start signal")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	select {
 	case err := <-done:
 		t.Fatalf("script exited after emission window (must idle forever): %v", err)
-	case <-time.After(4 * time.Second):
+	case <-time.After(time.Second):
 	}
-	// still alive: kill it (also kills only sh; sleep child is orphaned but harmless)
-	_ = cmd.Process.Kill()
-	<-done
 
 	outBytes, _ := os.ReadFile(outFile)
 	lines := strings.Split(strings.TrimRight(string(outBytes), "\n"), "\n")
@@ -81,12 +116,36 @@ func TestLoaderScriptEmitsAtRateAndStaysAlive(t *testing.T) {
 			t.Fatalf("seqs not contiguous from 0: index %d has %d", i, n)
 		}
 	}
-	got, err := os.ReadFile(filepath.Join("/tmp", "sent-3"))
+	got, err := os.ReadFile(sentFile)
 	if err != nil {
 		t.Fatalf("sent-count file missing: %v", err)
 	}
 	if strings.TrimSpace(string(got)) != strconv.Itoa(len(lines)) {
 		t.Fatalf("sent file %q != emitted lines %d", got, len(lines))
+	}
+}
+
+func TestPollSentCount(t *testing.T) {
+	calls := 0
+	read := func() (string, error) {
+		calls++
+		switch calls {
+		case 1:
+			return "", errors.New("No such file or directory")
+		case 2:
+			return "", nil // file created but not yet written
+		default:
+			return "4400\n", nil
+		}
+	}
+	n, err := PollSentCount(read, time.Millisecond, time.Second)
+	if err != nil || n != 4400 || calls != 3 {
+		t.Fatalf("got %d, %v after %d calls; want 4400, nil after 3", n, err, calls)
+	}
+
+	_, err = PollSentCount(func() (string, error) { return "", errors.New("missing") }, time.Millisecond, 20*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("expected timeout error carrying the last read error, got %v", err)
 	}
 }
 

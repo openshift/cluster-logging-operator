@@ -24,6 +24,13 @@ const (
 // drainPollInterval is how often WaitForDrain polls. Injectable for tests.
 var drainPollInterval = 5 * time.Second
 
+const (
+	// sentPollInterval and sentPollTimeout bound the wait for a loader's
+	// sent-count file after its emission window.
+	sentPollInterval = time.Second
+	sentPollTimeout  = 30 * time.Second
+)
+
 // clusterVersionRun returns the desired cluster version. Injectable for tests.
 var clusterVersionRun = func() (string, error) {
 	return oc.Literal().From("oc get clusterversion version -o jsonpath={.status.desired.version}").Run()
@@ -77,12 +84,40 @@ func DeployBenchmarkFramework(corpus []string, loaders ...LoaderSpec) (*function
 	return fw, nil
 }
 
+// ReleaseLoaders creates the start signal in each loader container, starting
+// their emission windows.
+func ReleaseLoaders(fw *functional.CollectorFunctionalFramework, loaders ...LoaderSpec) error {
+	for _, l := range loaders {
+		if _, err := fw.RunCommand(l.Name, "touch", StartSignalPath); err != nil {
+			return fmt.Errorf("releasing %s: %w", l.Name, err)
+		}
+	}
+	return nil
+}
+
+// SentCount polls the loader's /tmp/sent-N file for its emitted line count.
+// If the file cannot be read within sentPollTimeout it returns the
+// rate x duration estimate with estimated=true and the read error; the
+// estimate overstates what the loader emitted, so callers must flag it.
+func SentCount(fw *functional.CollectorFunctionalFramework, l LoaderSpec) (sent int, estimated bool, err error) {
+	read := func() (string, error) {
+		return fw.RunCommand(l.Name, "cat", "/tmp/sent-"+loaderID(l.Name))
+	}
+	n, err := PollSentCount(read, sentPollInterval, sentPollTimeout)
+	if err != nil {
+		return l.RatePerSecond * int(l.Duration.Seconds()), true, err
+	}
+	return n, false, nil
+}
+
 // WaitForDrain polls countFn every 5s until the count is unchanged for
-// stableFor, and returns that count. Transient countFn errors are ignored. On
-// timeout it returns the last observed count and an error.
+// stableFor, and returns that count. Transient countFn errors are tolerated. On
+// timeout it returns the last observed count and an error that includes the
+// most recent countFn error, if any.
 func WaitForDrain(countFn func() (int, error), stableFor, timeout time.Duration) (int, error) {
 	deadline := time.Now().Add(timeout)
 	last, have := 0, false
+	var lastErr error
 	stableSince := time.Now()
 	for {
 		if n, err := countFn(); err == nil {
@@ -92,8 +127,13 @@ func WaitForDrain(countFn func() (int, error), stableFor, timeout time.Duration)
 			if time.Since(stableSince) >= stableFor {
 				return last, nil
 			}
+		} else {
+			lastErr = err
 		}
 		if time.Now().After(deadline) {
+			if lastErr != nil {
+				return last, fmt.Errorf("timed out after %s waiting for count to stabilize (last=%d, last count error: %v)", timeout, last, lastErr)
+			}
 			return last, fmt.Errorf("timed out after %s waiting for count to stabilize (last=%d)", timeout, last)
 		}
 		time.Sleep(drainPollInterval)

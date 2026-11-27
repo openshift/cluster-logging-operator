@@ -3,7 +3,6 @@ package horizontal
 import (
 	"fmt"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +13,10 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/test/benchmark/support"
 )
+
+// metricsWaitTimeout bounds the wait for the first collector metrics sample
+// after deploy; fresh pods typically need 30-60s.
+const metricsWaitTimeout = 3 * time.Minute
 
 var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark"), func() {
 	var cfg support.Config
@@ -45,26 +48,37 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 			Ceiling:        ceiling,
 		}
 
+		// Run every loader count, persisting after each, and record assertion
+		// failures instead of failing inline: one bad N must neither discard the
+		// measured results nor skip the remaining loader counts.
+		var failures []string
 		for _, n := range cfg.Loaders {
 			rung := runRung(n, ceiling, cfg, corpus)
+			fmt.Fprintln(GinkgoWriter, support.FormatRung(rung))
 			result.Rungs = append(result.Rungs, rung)
-			fmt.Fprintf(GinkgoWriter, "rung loaders=%d rate=%d sent=%d received=%d loss=%.4f cpu(mean)=%.3f mem(mean MiB)=%.1f source=%s\n",
-				rung.Loaders, rung.Rate, rung.Sent, rung.Received, rung.LossRatio,
-				rung.Resources.MeanCores, rung.Resources.MeanBytes/(1<<20), rung.Resources.Source)
-			Expect(rung.LossRatio).To(BeNumerically("<=", cfg.MaxLossRatio),
-				"loss with %d loaders sharing %d lps exceeded the ceiling criterion", n, ceiling)
-			Expect(rung.Resources.Samples).To(BeNumerically(">", 0),
-				"no resource samples collected (source=%s); increase BENCHMARK_RUN_DURATION or check metrics access", rung.Resources.Source)
+			path, err := result.Write(cfg.ArtifactDir)
+			Expect(err).ToNot(HaveOccurred())
+			fmt.Fprintf(GinkgoWriter, "artifact: %s\n", path)
+
+			if rung.LossRatio > cfg.MaxLossRatio {
+				failures = append(failures, fmt.Sprintf("loss %.4f with %d loaders sharing %d lps exceeded the ceiling criterion %.4f",
+					rung.LossRatio, n, ceiling, cfg.MaxLossRatio))
+			}
+			if rung.Resources.Samples == 0 {
+				failures = append(failures, fmt.Sprintf("no resource samples collected with %d loaders (source=%s); check metrics access",
+					n, rung.Resources.Source))
+			}
 		}
 
-		path, err := result.Write(cfg.ArtifactDir)
-		Expect(err).ToNot(HaveOccurred())
-		fmt.Fprintf(GinkgoWriter, "artifact: %s\n%s\n", path, result.Summary())
+		fmt.Fprintf(GinkgoWriter, "%s\n", result.Summary())
+		Expect(failures).To(BeEmpty(), "horizontal rung failures:\n%s", strings.Join(failures, "\n"))
 	})
 })
 
 // runRung deploys a fresh framework with n loaders that together emit total
-// records per second, waits for the receiver to drain and tears down.
+// records per second, waits until collector metrics are available, releases
+// the loaders (sampling resources over exactly the emission window), waits for
+// the receiver to drain and tears down.
 func runRung(n, total int, cfg support.Config, corpus []string) support.RungResult {
 	rates := support.DivideRate(total, n)
 	specs := make([]support.LoaderSpec, n)
@@ -76,20 +90,26 @@ func runRung(n, total int, cfg support.Config, corpus []string) support.RungResu
 	defer fw.Cleanup()
 
 	af := support.NewAutoFetcher(fw.Namespace, fw.Pod.Name, constants.CollectorName)
+	Expect(support.WaitForMetrics(af.Fetch, metricsWaitTimeout)).To(Succeed(),
+		"collector metrics never became available; loaders were not started")
+
+	Expect(support.ReleaseLoaders(fw, specs...)).To(Succeed())
 	sampler := support.NewSampler(cfg.SampleInterval, af.Fetch).WithSource(af.Source)
 	sampler.Start()
 
 	time.Sleep(cfg.RunDuration) // emission window
 
-	sent := 0
-	for i := 0; i < n; i++ {
-		out, err := fw.RunCommand(fmt.Sprintf("loader-%d", i), "cat", fmt.Sprintf("/tmp/sent-%d", i))
-		c, perr := strconv.Atoi(strings.TrimSpace(out))
-		if err != nil || perr != nil {
-			c = rates[i] * int(cfg.RunDuration.Seconds())
+	sent, anyEstimated := 0, false
+	for _, spec := range specs {
+		c, estimated, sentErr := support.SentCount(fw, spec)
+		if sentErr != nil {
+			fmt.Fprintf(GinkgoWriter, "WARNING: %s sent count unreadable (%v); using rate x duration = %d, which overstates sent: loss for this rung is likely overstated\n",
+				spec.Name, sentErr, c)
 		}
 		sent += c
+		anyEstimated = anyEstimated || estimated
 	}
+	stats := sampler.Stop() // end of emission: sampling window == load window
 
 	countFn := func() (int, error) {
 		out, err := fw.RunCommand(string(obs.OutputTypeHTTP), "bash", "-c", support.CountCommand("/tmp/app-logs"))
@@ -99,16 +119,16 @@ func runRung(n, total int, cfg support.Config, corpus []string) support.RungResu
 		return support.ParseCount(out)
 	}
 	received, err := support.WaitForDrain(countFn, cfg.SettleDuration, fw.GetMaxReadDuration())
-	stats := sampler.Stop()
 	Expect(err).ToNot(HaveOccurred())
 
 	return support.RungResult{
-		Loaders:    n,
-		Rate:       total,
-		Sent:       sent,
-		Received:   received,
-		Throughput: float64(received) / cfg.RunDuration.Seconds(),
-		LossRatio:  support.ComputeLossRatio(sent, received),
-		Resources:  stats,
+		Loaders:       n,
+		Rate:          total,
+		Sent:          sent,
+		SentEstimated: anyEstimated,
+		Received:      received,
+		Throughput:    float64(received) / cfg.RunDuration.Seconds(),
+		LossRatio:     support.ComputeLossRatio(sent, received),
+		Resources:     stats,
 	}
 }

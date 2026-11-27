@@ -25,13 +25,17 @@ type ResourceStats struct {
 // RungResult is the outcome of driving one offered rate with a given number of
 // loaders.
 type RungResult struct {
-	Loaders    int           `json:"loaders"`
-	Rate       int           `json:"rate"`
-	Sent       int           `json:"sent"`
-	Received   int           `json:"received"`
-	Throughput float64       `json:"throughput"`
-	LossRatio  float64       `json:"lossRatio"`
-	Resources  ResourceStats `json:"resources"`
+	Loaders int `json:"loaders"`
+	Rate    int `json:"rate"`
+	Sent    int `json:"sent"`
+	// SentEstimated is true when at least one loader's emitted count could not
+	// be read and rate x duration was used instead (an overestimate: loss for
+	// this rung is likely overstated).
+	SentEstimated bool          `json:"sentEstimated"`
+	Received      int           `json:"received"`
+	Throughput    float64       `json:"throughput"`
+	LossRatio     float64       `json:"lossRatio"`
+	Resources     ResourceStats `json:"resources"`
 }
 
 // SuiteResult is the artifact written by a benchmark suite.
@@ -116,6 +120,19 @@ func ResolveCeiling(envCeiling int, artifactPath string) (int, error) {
 	return r.Ceiling, nil
 }
 
+// FormatRung renders one rung as a single log line.
+func FormatRung(r RungResult) string {
+	est := ""
+	if r.SentEstimated {
+		est = " (ESTIMATED)"
+	}
+	return fmt.Sprintf("rung loaders=%d rate=%d sent=%d%s received=%d loss=%.4f cpu(mean/peak)=%.3f/%.3f mem(mean/peak MiB)=%.1f/%.1f samples=%d source=%s",
+		r.Loaders, r.Rate, r.Sent, est, r.Received, r.LossRatio,
+		r.Resources.MeanCores, r.Resources.PeakCores,
+		r.Resources.MeanBytes/(1<<20), r.Resources.PeakBytes/(1<<20),
+		r.Resources.Samples, r.Resources.Source)
+}
+
 // Summary renders the rungs as a fixed-width table. The row matching the
 // suite's ceiling is marked with "<- ceiling".
 func (r SuiteResult) Summary() string {
@@ -123,10 +140,14 @@ func (r SuiteResult) Summary() string {
 	tw := tabwriter.NewWriter(&sb, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "Loaders\tRate\tSent\tReceived\tThroughput\tLoss%\tCPU mean\tCPU peak\tMem mean (MiB)\tMem peak (MiB)")
 	for _, rung := range r.Rungs {
-		marker := ""
+		var markers []string
 		if rung.Rate == r.Ceiling {
-			marker = "<- ceiling"
+			markers = append(markers, "<- ceiling")
 		}
+		if rung.SentEstimated {
+			markers = append(markers, "(sent estimated)")
+		}
+		marker := strings.Join(markers, " ")
 		fmt.Fprintf(tw, "%d\t%d\t%d\t%d\t%.1f\t%.2f\t%.3f\t%.3f\t%.1f\t%.1f\t%s\n",
 			rung.Loaders, rung.Rate, rung.Sent, rung.Received, rung.Throughput,
 			rung.LossRatio*100,

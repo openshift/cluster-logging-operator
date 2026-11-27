@@ -2,7 +2,6 @@ package singlecontainer
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +12,10 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/test/benchmark/support"
 )
+
+// metricsWaitTimeout bounds the wait for the first collector metrics sample
+// after deploy; fresh pods typically need 30-60s.
+const metricsWaitTimeout = 3 * time.Minute
 
 var _ = Describe("[benchmark] viaq v1 single-container throughput ceiling", Label("benchmark"), func() {
 	var cfg support.Config
@@ -38,48 +41,66 @@ var _ = Describe("[benchmark] viaq v1 single-container throughput ceiling", Labe
 		}
 
 		for i, rate := range cfg.Rates {
-			rung := runRung(i, rate, cfg, corpus)
+			out := runRung(i, rate, cfg, corpus)
+			rung := out.rung
+			fmt.Fprintln(GinkgoWriter, support.FormatRung(rung))
+
+			// Persist every completed rung before asserting on it, so a failing
+			// rung never discards the results already measured.
 			result.Rungs = append(result.Rungs, rung)
-			fmt.Fprintf(GinkgoWriter, "rung rate=%d sent=%d received=%d loss=%.4f cpu(mean)=%.3f mem(mean MiB)=%.1f source=%s\n",
-				rung.Rate, rung.Sent, rung.Received, rung.LossRatio,
-				rung.Resources.MeanCores, rung.Resources.MeanBytes/(1<<20), rung.Resources.Source)
+			result.Ceiling = support.ComputeCeiling(result.Rungs, cfg.MaxLossRatio)
+			path, err := result.Write(cfg.ArtifactDir)
+			Expect(err).ToNot(HaveOccurred())
+			fmt.Fprintf(GinkgoWriter, "artifact: %s\n%s\n", path, result.Summary())
+
 			Expect(rung.Resources.Samples).To(BeNumerically(">", 0),
-				"no resource samples collected (source=%s); increase BENCHMARK_RUN_DURATION or check metrics access", rung.Resources.Source)
+				"no resource samples collected (source=%s); check metrics access", rung.Resources.Source)
 			if i == 0 {
+				Expect(out.levelsErr).ToNot(HaveOccurred())
+				Expect(len(out.levels)).To(BeNumerically(">=", 3), "expected at least 3 distinct levels, got %v", out.levels)
 				Expect(rung.LossRatio).To(BeZero(), "the first (baseline) rung must be lossless")
 			}
 			if rung.LossRatio > cfg.MaxLossRatio {
 				break
 			}
 		}
-
-		result.Ceiling = support.ComputeCeiling(result.Rungs, cfg.MaxLossRatio)
-		path, err := result.Write(cfg.ArtifactDir)
-		Expect(err).ToNot(HaveOccurred())
-		fmt.Fprintf(GinkgoWriter, "artifact: %s\n%s\n", path, result.Summary())
 	})
 })
 
-// runRung deploys a fresh framework, drives one loader at rate for the
-// emission window, waits for the receiver to drain and tears everything down.
-func runRung(idx, rate int, cfg support.Config, corpus []string) support.RungResult {
-	fw, err := support.DeployBenchmarkFramework(corpus,
-		support.LoaderSpec{Name: "loader-0", RatePerSecond: rate, Duration: cfg.RunDuration})
+// rungOutcome carries a rung's result plus the baseline level-detection
+// evidence, which the caller asserts only after the artifact is written.
+type rungOutcome struct {
+	rung      support.RungResult
+	levels    []string
+	levelsErr error
+}
+
+// runRung deploys a fresh framework, waits until collector metrics are
+// available, releases one loader for the emission window (sampling resources
+// over exactly that window), waits for the receiver to drain and tears
+// everything down.
+func runRung(idx, rate int, cfg support.Config, corpus []string) rungOutcome {
+	loader := support.LoaderSpec{Name: "loader-0", RatePerSecond: rate, Duration: cfg.RunDuration}
+	fw, err := support.DeployBenchmarkFramework(corpus, loader)
 	Expect(err).ToNot(HaveOccurred())
 	defer fw.Cleanup()
 
 	af := support.NewAutoFetcher(fw.Namespace, fw.Pod.Name, constants.CollectorName)
+	Expect(support.WaitForMetrics(af.Fetch, metricsWaitTimeout)).To(Succeed(),
+		"collector metrics never became available; the loader was not started")
+
+	Expect(support.ReleaseLoaders(fw, loader)).To(Succeed())
 	sampler := support.NewSampler(cfg.SampleInterval, af.Fetch).WithSource(af.Source)
 	sampler.Start()
 
 	time.Sleep(cfg.RunDuration) // emission window
 
-	sent := rate * int(cfg.RunDuration.Seconds())
-	if out, err := fw.RunCommand("loader-0", "cat", "/tmp/sent-0"); err == nil {
-		if n, perr := strconv.Atoi(strings.TrimSpace(out)); perr == nil {
-			sent = n
-		}
+	sent, estimated, sentErr := support.SentCount(fw, loader)
+	if sentErr != nil {
+		fmt.Fprintf(GinkgoWriter, "WARNING: %s sent count unreadable (%v); using rate x duration = %d, which overstates sent: loss for this rung is likely overstated\n",
+			loader.Name, sentErr, sent)
 	}
+	stats := sampler.Stop() // end of emission: sampling window == load window
 
 	countFn := func() (int, error) {
 		out, err := fw.RunCommand(string(obs.OutputTypeHTTP), "bash", "-c", support.CountCommand("/tmp/app-logs"))
@@ -89,24 +110,22 @@ func runRung(idx, rate int, cfg support.Config, corpus []string) support.RungRes
 		return support.ParseCount(out)
 	}
 	received, err := support.WaitForDrain(countFn, cfg.SettleDuration, fw.GetMaxReadDuration())
-	stats := sampler.Stop()
 	Expect(err).ToNot(HaveOccurred())
 
+	out := rungOutcome{rung: support.RungResult{
+		Loaders:       1,
+		Rate:          rate,
+		Sent:          sent,
+		SentEstimated: estimated,
+		Received:      received,
+		Throughput:    float64(received) / cfg.RunDuration.Seconds(),
+		LossRatio:     support.ComputeLossRatio(sent, received),
+		Resources:     stats,
+	}}
 	if idx == 0 {
-		out, err := fw.RunCommand(string(obs.OutputTypeHTTP), "bash", "-c",
+		levelsOut, err := fw.RunCommand(string(obs.OutputTypeHTTP), "bash", "-c",
 			`grep -o '"level":"[a-z]*"' /tmp/app-logs | sort -u`)
-		Expect(err).ToNot(HaveOccurred())
-		levels := strings.Fields(out)
-		Expect(len(levels)).To(BeNumerically(">=", 3), "expected at least 3 distinct levels, got %v", levels)
+		out.levels, out.levelsErr = strings.Fields(levelsOut), err
 	}
-
-	return support.RungResult{
-		Loaders:    1,
-		Rate:       rate,
-		Sent:       sent,
-		Received:   received,
-		Throughput: float64(received) / cfg.RunDuration.Seconds(),
-		LossRatio:  support.ComputeLossRatio(sent, received),
-		Resources:  stats,
-	}
+	return out
 }

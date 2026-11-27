@@ -39,7 +39,9 @@ type Config struct {
 }
 
 // LoadConfig reads the benchmark configuration from the environment.
-// Invalid values produce an error naming the offending variable.
+// Invalid values produce an error naming the offending variable. Values that
+// would make a run vacuous are rejected too: non-positive rate or loader
+// entries, durations/intervals under 1s, a negative loss ratio or ceiling.
 func LoadConfig() (Config, error) {
 	cfg := Config{
 		RunBenchmark:   os.Getenv("RUN_BENCHMARK_TESTS") == "true",
@@ -84,10 +86,16 @@ func LoadConfig() (Config, error) {
 		if cfg.MaxLossRatio, err = strconv.ParseFloat(v, 64); err != nil {
 			return Config{}, fmt.Errorf("BENCHMARK_MAX_LOSS_RATIO: invalid float %q: %w", v, err)
 		}
+		if cfg.MaxLossRatio < 0 {
+			return Config{}, fmt.Errorf("BENCHMARK_MAX_LOSS_RATIO: must not be negative, got %q", v)
+		}
 	}
 	if v, ok := os.LookupEnv("BENCHMARK_CEILING"); ok {
 		if cfg.Ceiling, err = strconv.Atoi(v); err != nil {
 			return Config{}, fmt.Errorf("BENCHMARK_CEILING: invalid integer %q: %w", v, err)
+		}
+		if cfg.Ceiling < 0 {
+			return Config{}, fmt.Errorf("BENCHMARK_CEILING: must not be negative, got %q", v)
 		}
 	}
 	if v, ok := os.LookupEnv("BENCHMARK_SEED"); ok {
@@ -111,10 +119,16 @@ func defaultArtifactDir() string {
 	return filepath.Join(repoRoot, "test-output")
 }
 
+// minDuration is the smallest accepted duration/interval setting.
+const minDuration = time.Second
+
 func parseDuration(name, value string) (time.Duration, error) {
 	d, err := time.ParseDuration(value)
 	if err != nil {
 		return 0, fmt.Errorf("%s: invalid duration %q: %w", name, value, err)
+	}
+	if d < minDuration {
+		return 0, fmt.Errorf("%s: must be at least %s, got %q", name, minDuration, value)
 	}
 	return d, nil
 }
@@ -126,6 +140,9 @@ func parseInts(name, value string) ([]int, error) {
 		n, err := strconv.Atoi(strings.TrimSpace(part))
 		if err != nil {
 			return nil, fmt.Errorf("%s: invalid integer %q in list %q: %w", name, part, value, err)
+		}
+		if n <= 0 {
+			return nil, fmt.Errorf("%s: entries must be positive, got %d in list %q", name, n, value)
 		}
 		ints = append(ints, n)
 	}

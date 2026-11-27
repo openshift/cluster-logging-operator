@@ -61,12 +61,13 @@ func TestSuiteResultRoundTrip(t *testing.T) {
 		ClusterVersion: "4.20.0",
 		Rungs: []RungResult{
 			{
-				Loaders:    2,
-				Rate:       1000,
-				Sent:       120000,
-				Received:   120000,
-				Throughput: 1000,
-				LossRatio:  0,
+				Loaders:       2,
+				Rate:          1000,
+				Sent:          120000,
+				SentEstimated: true,
+				Received:      120000,
+				Throughput:    1000,
+				LossRatio:     0,
 				Resources: ResourceStats{
 					Samples:   24,
 					MeanCores: 0.25,
@@ -199,5 +200,29 @@ func TestSummary(t *testing.T) {
 	}
 	if ceilingLines != 1 {
 		t.Errorf("expected exactly one ceiling row, got %d:\n%s", ceilingLines, out)
+	}
+
+	if strings.Contains(out, "sent estimated") {
+		t.Errorf("no rung is estimated but summary marks one:\n%s", out)
+	}
+	r.Rungs[2].SentEstimated = true
+	lines = strings.Split(strings.TrimSpace(r.Summary()), "\n")
+	if !strings.Contains(lines[3], "(sent estimated)") || strings.Contains(lines[1], "(sent estimated)") {
+		t.Errorf("estimated marker on wrong row:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+func TestFormatRung(t *testing.T) {
+	r := RungResult{Loaders: 1, Rate: 1000, Sent: 59000, Received: 59000,
+		Resources: ResourceStats{Samples: 12, MeanCores: 0.25, PeakCores: 0.5, MeanBytes: 100 << 20, PeakBytes: 120 << 20, Source: "prometheus"}}
+	got := FormatRung(r)
+	for _, want := range []string{"rate=1000", "sent=59000 received=59000", "cpu(mean/peak)=0.250/0.500", "mem(mean/peak MiB)=100.0/120.0", "samples=12", "source=prometheus"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("FormatRung() = %q, missing %q", got, want)
+		}
+	}
+	r.SentEstimated = true
+	if got := FormatRung(r); !strings.Contains(got, "sent=59000 (ESTIMATED)") {
+		t.Errorf("estimated rung not flagged: %q", got)
 	}
 }

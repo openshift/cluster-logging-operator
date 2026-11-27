@@ -15,14 +15,22 @@ import (
 const (
 	sourcePrometheus = "prometheus"
 	sourceAdmTop     = "oc-adm-top"
-
-	// promFailuresBeforeFallback is the number of consecutive prometheus errors
-	// after which the auto fetcher switches to `oc adm top` permanently.
-	promFailuresBeforeFallback = 3
+	sourceUnknown    = "unknown"
 )
 
+// cpuLookback is the range selector window used to fetch the latest raw CPU
+// counter point; it must exceed the kubelet/cAdvisor scrape interval (15-30s).
+const cpuLookback = "2m"
+
+// ErrSampleSkipped is returned by the prometheus fetcher when the backend is
+// healthy but has no new data point to derive a CPU rate from (no baseline
+// yet, or the counter has not been re-scraped since the previous sample). The
+// AutoFetcher passes it through without falling back and the Sampler drops it.
+var ErrSampleSkipped = errors.New("metrics sample skipped: no new data point")
+
 // promQuery runs a single instant PromQL query. Injectable for tests. The
-// prometheus fetcher issues two queries per sample (cpu counter, memory gauge).
+// prometheus fetcher issues two queries per sample (cpu counter as a range
+// selector, memory gauge).
 var promQuery = prometheus.Query
 
 // admTopRun returns the raw output of `oc adm top pod <pod> --containers
@@ -34,33 +42,75 @@ var admTopRun = func(namespace, pod string) (string, error) {
 // Fetcher returns one instantaneous reading of CPU (cores) and memory (bytes).
 type Fetcher func() (cores float64, memBytes float64, err error)
 
-// ParsePrometheusValue extracts data.result[0].value[1] as a float.
+// ParsePrometheusValue extracts data.result[0].value[1] (an instant vector)
+// as a float.
 func ParsePrometheusValue(resp map[string]interface{}) (float64, error) {
+	first, err := firstPrometheusResult(resp)
+	if err != nil {
+		return 0, err
+	}
+	value, ok := first["value"].([]interface{})
+	if !ok {
+		return 0, errors.New("prometheus result has no value")
+	}
+	_, v, err := parsePrometheusPoint(value)
+	return v, err
+}
+
+// ParsePrometheusLastSample extracts the last point of data.result[0].values
+// (a range-vector selector such as metric{...}[2m]) as (timestamp seconds,
+// value). Unlike an instant query's value[0], which is the query evaluation
+// time, these timestamps are the samples' own scrape times.
+func ParsePrometheusLastSample(resp map[string]interface{}) (ts float64, val float64, err error) {
+	first, err := firstPrometheusResult(resp)
+	if err != nil {
+		return 0, 0, err
+	}
+	values, ok := first["values"].([]interface{})
+	if !ok || len(values) == 0 {
+		return 0, 0, errors.New("prometheus result has no values")
+	}
+	point, ok := values[len(values)-1].([]interface{})
+	if !ok {
+		return 0, 0, errors.New("prometheus sample is malformed")
+	}
+	return parsePrometheusPoint(point)
+}
+
+func firstPrometheusResult(resp map[string]interface{}) (map[string]interface{}, error) {
 	data, ok := resp["data"].(map[string]interface{})
 	if !ok {
-		return 0, errors.New("prometheus response missing data")
+		return nil, errors.New("prometheus response missing data")
 	}
 	results, ok := data["result"].([]interface{})
 	if !ok || len(results) == 0 {
-		return 0, errors.New("prometheus response has no results")
+		return nil, errors.New("prometheus response has no results")
 	}
 	first, ok := results[0].(map[string]interface{})
 	if !ok {
-		return 0, errors.New("prometheus result is malformed")
+		return nil, errors.New("prometheus result is malformed")
 	}
-	value, ok := first["value"].([]interface{})
-	if !ok || len(value) < 2 {
-		return 0, errors.New("prometheus result has no value")
+	return first, nil
+}
+
+// parsePrometheusPoint parses a [<unix seconds>, "<value>"] pair.
+func parsePrometheusPoint(point []interface{}) (ts float64, val float64, err error) {
+	if len(point) < 2 {
+		return 0, 0, errors.New("prometheus result has no value")
 	}
-	s, ok := value[1].(string)
+	ts, ok := point[0].(float64)
 	if !ok {
-		return 0, fmt.Errorf("prometheus value %v is not a string", value[1])
+		return 0, 0, fmt.Errorf("prometheus timestamp %v is not a number", point[0])
 	}
-	f, err := strconv.ParseFloat(s, 64)
+	s, ok := point[1].(string)
+	if !ok {
+		return 0, 0, fmt.Errorf("prometheus value %v is not a string", point[1])
+	}
+	val, err = strconv.ParseFloat(s, 64)
 	if err != nil {
-		return 0, fmt.Errorf("parsing prometheus value %q: %w", s, err)
+		return 0, 0, fmt.Errorf("parsing prometheus value %q: %w", s, err)
 	}
-	return f, nil
+	return ts, val, nil
 }
 
 // ParseAdmTop finds the line for container in `oc adm top --containers
@@ -126,25 +176,31 @@ func NewAdmTopFetcher(namespace, pod, container string) Fetcher {
 }
 
 // NewPrometheusFetcher samples via thanos-querier. CPU is derived from the
-// container_cpu_usage_seconds_total counter as delta/interval between calls
-// (0 on the first call or after a counter reset).
+// container_cpu_usage_seconds_total counter as delta/dt between consecutive
+// samples, where dt comes from the samples' own scrape timestamps: the counter
+// is read with a range selector ([cpuLookback]) and its last raw point used,
+// because an instant query's timestamp is the evaluation time, which always
+// advances even when the counter has not been re-scraped.
+// The counter only moves when the kubelet is scraped, so a sample whose
+// timestamp has not advanced carries no new information; it, the first sample
+// (no baseline) and a counter reset all return ErrSampleSkipped.
 func NewPrometheusFetcher(namespace, pod, container string) Fetcher {
 	sel := fmt.Sprintf(`{namespace=%q,pod=%q,container=%q}`, namespace, pod, container)
 	var (
-		mu       sync.Mutex
-		lastVal  float64
-		lastTime time.Time
+		mu      sync.Mutex
+		have    bool
+		lastVal float64
+		lastTS  float64
 	)
 	return func() (float64, float64, error) {
-		cpuResp, err := promQuery("container_cpu_usage_seconds_total" + sel)
+		cpuResp, err := promQuery("container_cpu_usage_seconds_total" + sel + "[" + cpuLookback + "]")
 		if err != nil {
 			return 0, 0, err
 		}
-		total, err := ParsePrometheusValue(cpuResp)
+		ts, total, err := ParsePrometheusLastSample(cpuResp)
 		if err != nil {
 			return 0, 0, err
 		}
-		now := time.Now()
 		memResp, err := promQuery("container_memory_working_set_bytes" + sel)
 		if err != nil {
 			return 0, 0, err
@@ -155,25 +211,27 @@ func NewPrometheusFetcher(namespace, pod, container string) Fetcher {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		cores := 0.0
-		if !lastTime.IsZero() && total >= lastVal {
-			if dt := now.Sub(lastTime).Seconds(); dt > 0 {
-				cores = (total - lastVal) / dt
-			}
+		if have && ts == lastTS {
+			return 0, 0, ErrSampleSkipped // not re-scraped since the last sample
 		}
-		lastVal, lastTime = total, now
-		return cores, mem, nil
+		prevVal, prevTS, hadBaseline := lastVal, lastTS, have
+		lastVal, lastTS, have = total, ts, true
+		if !hadBaseline || ts < prevTS || total < prevVal {
+			return 0, 0, ErrSampleSkipped // no baseline, or counter/series reset
+		}
+		return (total - prevVal) / (ts - prevTS), mem, nil
 	}
 }
 
-// AutoFetcher uses prometheus until it fails 3 consecutive times, then `oc adm
-// top` permanently.
+// AutoFetcher tries prometheus on every sample and, when that errors, serves
+// that one sample from `oc adm top`. Prometheus is never abandoned: a fresh
+// pod's cAdvisor series take 15-30s to reach thanos, so early failures say
+// nothing about later samples.
 type AutoFetcher struct {
 	prom, adm Fetcher
 
-	mu       sync.Mutex
-	failures int
-	fallback bool
+	mu     sync.Mutex
+	source string
 }
 
 // NewAutoFetcher creates an AutoFetcher. Use Fetch as a Fetcher.
@@ -184,38 +242,62 @@ func NewAutoFetcher(namespace, pod, container string) *AutoFetcher {
 	}
 }
 
-// Fetch returns one reading; on the call that trips the fallback it is served
-// from `oc adm top`.
+// Fetch returns one reading from prometheus, or from `oc adm top` when the
+// prometheus query fails. ErrSampleSkipped from prometheus is returned as is
+// (prometheus is healthy, there is simply no new point yet).
 func (a *AutoFetcher) Fetch() (float64, float64, error) {
-	a.mu.Lock()
-	if !a.fallback {
-		a.mu.Unlock()
-		cores, mem, err := a.prom()
-		a.mu.Lock()
-		if err == nil {
-			a.failures = 0
-			a.mu.Unlock()
-			return cores, mem, nil
-		}
-		a.failures++
-		if a.failures < promFailuresBeforeFallback {
-			a.mu.Unlock()
-			return 0, 0, err
-		}
-		a.fallback = true
+	cores, mem, err := a.prom()
+	if err == nil {
+		a.setSource(sourcePrometheus)
+		return cores, mem, nil
 	}
-	a.mu.Unlock()
-	return a.adm()
+	if errors.Is(err, ErrSampleSkipped) {
+		return 0, 0, err
+	}
+	cores, mem, admErr := a.adm()
+	if admErr != nil {
+		return 0, 0, fmt.Errorf("prometheus: %v; fallback: %w", err, admErr)
+	}
+	a.setSource(sourceAdmTop)
+	return cores, mem, nil
 }
 
-// Source reports the backend currently in use.
+func (a *AutoFetcher) setSource(src string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.source = src
+}
+
+// Source reports the backend of the last successful sample ("prometheus" or
+// "oc-adm-top"), or "unknown" before any sample succeeded.
 func (a *AutoFetcher) Source() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.fallback {
-		return sourceAdmTop
+	if a.source == "" {
+		return sourceUnknown
 	}
-	return sourcePrometheus
+	return a.source
+}
+
+// metricsPollInterval is how often WaitForMetrics retries. Injectable for tests.
+var metricsPollInterval = 5 * time.Second
+
+// WaitForMetrics calls fetch every metricsPollInterval until one call succeeds
+// or timeout elapses. Suites call it after deploy and before releasing the
+// loaders, so the load window never starts before metrics are available. On
+// timeout it returns the last fetch error.
+func WaitForMetrics(fetch Fetcher, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		_, _, err := fetch()
+		if err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("no collector metrics after %s: %w", timeout, err)
+		}
+		time.Sleep(metricsPollInterval)
+	}
 }
 
 // Sampler polls a Fetcher on an interval and reduces the readings.
@@ -293,7 +375,7 @@ func (s *Sampler) Stop() ResourceStats {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := ResourceStats{Samples: s.samples, PeakCores: s.peakCores, PeakBytes: s.peakBytes, Source: "unknown"}
+	st := ResourceStats{Samples: s.samples, PeakCores: s.peakCores, PeakBytes: s.peakBytes, Source: sourceUnknown}
 	if s.samples > 0 {
 		st.MeanCores = s.sumCores / float64(s.samples)
 		st.MeanBytes = s.sumBytes / float64(s.samples)

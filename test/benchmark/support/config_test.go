@@ -146,6 +146,20 @@ func TestLoadConfigRunBenchmarkOnlyLiteralTrue(t *testing.T) {
 	}
 }
 
+func TestLoadConfigAcceptsBoundaryValues(t *testing.T) {
+	clearBenchmarkEnv(t)
+	t.Setenv("BENCHMARK_RUN_DURATION", "1s")
+	t.Setenv("BENCHMARK_SETTLE_DURATION", "1s")
+	t.Setenv("BENCHMARK_SAMPLE_INTERVAL", "1s")
+	t.Setenv("BENCHMARK_MAX_LOSS_RATIO", "0")
+	t.Setenv("BENCHMARK_CEILING", "0")
+	t.Setenv("BENCHMARK_RATES", "1")
+	t.Setenv("BENCHMARK_LOADERS", "1")
+	if _, err := LoadConfig(); err != nil {
+		t.Fatalf("LoadConfig() rejected boundary values: %v", err)
+	}
+}
+
 func TestLoadConfigRejectsInvalid(t *testing.T) {
 	cases := map[string]struct {
 		envVar string
@@ -159,6 +173,17 @@ func TestLoadConfigRejectsInvalid(t *testing.T) {
 		"ceiling":         {"BENCHMARK_CEILING", "high"},
 		"settle duration": {"BENCHMARK_SETTLE_DURATION", "soon"},
 		"sample interval": {"BENCHMARK_SAMPLE_INTERVAL", "often"},
+		// semantically invalid: would make a run vacuous or panic
+		"zero rate":            {"BENCHMARK_RATES", "1000,0"},
+		"negative rate":        {"BENCHMARK_RATES", "-5"},
+		"zero loaders":         {"BENCHMARK_LOADERS", "0"},
+		"negative loaders":     {"BENCHMARK_LOADERS", "2,-1"},
+		"zero run duration":    {"BENCHMARK_RUN_DURATION", "0s"},
+		"sub-second duration":  {"BENCHMARK_RUN_DURATION", "500ms"},
+		"negative settle":      {"BENCHMARK_SETTLE_DURATION", "-1s"},
+		"zero sample interval": {"BENCHMARK_SAMPLE_INTERVAL", "0"},
+		"negative loss ratio":  {"BENCHMARK_MAX_LOSS_RATIO", "-0.1"},
+		"negative ceiling":     {"BENCHMARK_CEILING", "-100"},
 	}
 
 	for name, tc := range cases {

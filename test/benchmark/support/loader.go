@@ -19,10 +19,17 @@ const (
 	loaderMountDir = "/tmp/loader"
 )
 
+// StartSignalPath is the file whose existence releases a loader: the script
+// emits nothing until it appears, so the suites can confirm metrics are
+// flowing before load starts (touch it in each loader container).
+const StartSignalPath = "/tmp/start"
+
 const loaderScript = `#!/bin/sh
-# Emits LINES_PER_SEC lines/sec from the corpus for DURATION_SEC seconds,
-# replacing @SEQ@ with a monotonically increasing counter, records the total
-# emitted at /tmp/sent-$LOADER_ID, then idles forever.
+# Waits until /tmp/start exists, then emits LINES_PER_SEC lines/sec from the
+# corpus for DURATION_SEC seconds, replacing @SEQ@ with a monotonically
+# increasing counter, records the total emitted at /tmp/sent-$LOADER_ID, then
+# idles forever.
+while [ ! -e /tmp/start ]; do sleep 1; done
 end=$(( $(date +%s) + DURATION_SEC ))
 n=0
 while [ "$(date +%s)" -lt "$end" ]; do
@@ -111,6 +118,27 @@ func DivideRate(total, n int) []int {
 		}
 	}
 	return out
+}
+
+// PollSentCount calls read every interval until it returns a parseable
+// integer (a loader's /tmp/sent-N contents) or timeout elapses. The file is
+// written about a second after the emission window ends, so a single read
+// races its appearance. On timeout it returns the last read or parse error.
+func PollSentCount(read func() (string, error), interval, timeout time.Duration) (int, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		out, err := read()
+		if err == nil {
+			var n int
+			if n, err = ParseCount(out); err == nil {
+				return n, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return 0, fmt.Errorf("sent count unavailable after %s: %w", timeout, err)
+		}
+		time.Sleep(interval)
+	}
 }
 
 // CountCommand returns a shell pipeline counting unique loader/seq pairs in logPath.

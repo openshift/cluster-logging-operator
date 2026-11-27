@@ -2,6 +2,7 @@ package support
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,6 +57,21 @@ func TestWaitForDrainToleratesTransientErrors(t *testing.T) {
 	got, err := WaitForDrain(fn, 30*time.Millisecond, 2*time.Second)
 	if err != nil || got != 7 {
 		t.Fatalf("got %d, %v; want 7, nil", got, err)
+	}
+}
+
+func TestWaitForDrainTimeoutIncludesLastError(t *testing.T) {
+	old := drainPollInterval
+	drainPollInterval = 5 * time.Millisecond
+	defer func() { drainPollInterval = old }()
+
+	fn := func() (int, error) { return 0, errors.New("receiver exec failed") }
+	_, err := WaitForDrain(fn, 50*time.Millisecond, 30*time.Millisecond)
+	if err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if !strings.Contains(err.Error(), "receiver exec failed") {
+		t.Fatalf("timeout error %q does not include the last count error", err)
 	}
 }
 

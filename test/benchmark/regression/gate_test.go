@@ -21,8 +21,10 @@ const (
 	suiteName = "regression"
 
 	// metricsWaitTimeout bounds the wait for the first collector metrics
-	// sample after deploy; fresh pods typically need 30-60s.
-	metricsWaitTimeout = 3 * time.Minute
+	// sample after deploy; fresh pods typically need 30-60s, but repeated
+	// deployments on a loaded cluster (and slow prometheus paths) can need
+	// longer — 6m keeps the wait from being the flake point.
+	metricsWaitTimeout = 6 * time.Minute
 
 	regenerateHint = "BENCHMARK_REGENERATE_BASELINE=true make test-benchmark-regression"
 )

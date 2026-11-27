@@ -1,0 +1,189 @@
+package support
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestComputeLossRatio(t *testing.T) {
+	tests := []struct {
+		name           string
+		sent, received int
+		want           float64
+	}{
+		{"nothing sent", 0, 0, 0},
+		{"one percent lost", 100, 99, 0.01},
+		{"nothing lost", 100, 100, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ComputeLossRatio(tt.sent, tt.received); got != tt.want {
+				t.Errorf("ComputeLossRatio(%d, %d) = %v, want %v", tt.sent, tt.received, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestComputeCeiling(t *testing.T) {
+	rungs := []RungResult{
+		{Rate: 1000, LossRatio: 0},
+		{Rate: 2000, LossRatio: 0},
+		{Rate: 4000, LossRatio: 0.02},
+		{Rate: 8000, LossRatio: 0.5},
+	}
+	if got := ComputeCeiling(rungs, 0.01); got != 2000 {
+		t.Errorf("ComputeCeiling(maxLoss=0.01) = %d, want 2000", got)
+	}
+
+	failing := []RungResult{
+		{Rate: 1000, LossRatio: 0.1},
+		{Rate: 2000, LossRatio: 0.2},
+	}
+	if got := ComputeCeiling(failing, 0.01); got != 0 {
+		t.Errorf("ComputeCeiling(all failing) = %d, want 0", got)
+	}
+	if got := ComputeCeiling(nil, 0.01); got != 0 {
+		t.Errorf("ComputeCeiling(no rungs) = %d, want 0", got)
+	}
+}
+
+func TestSuiteResultRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	want := SuiteResult{
+		Suite:          "singlecontainer",
+		Timestamp:      time.Date(2026, 11, 27, 10, 30, 0, 0, time.UTC),
+		Seed:           42,
+		ClusterVersion: "4.20.0",
+		Rungs: []RungResult{
+			{
+				Loaders:    2,
+				Rate:       1000,
+				Sent:       120000,
+				Received:   120000,
+				Throughput: 1000,
+				LossRatio:  0,
+				Resources: ResourceStats{
+					Samples:   24,
+					MeanCores: 0.25,
+					PeakCores: 0.4,
+					MeanBytes: 1.5e8,
+					PeakBytes: 2e8,
+					Source:    "metrics-server",
+				},
+			},
+		},
+		Ceiling: 1000,
+	}
+
+	path, err := want.Write(dir)
+	if err != nil {
+		t.Fatalf("Write() error: %v", err)
+	}
+	if wantPath := filepath.Join(dir, "benchmark", "singlecontainer-results.json"); path != wantPath {
+		t.Errorf("Write() path = %q, want %q", path, wantPath)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("expected artifact at %q: %v", path, err)
+	}
+
+	got, err := LoadSuiteResult(path)
+	if err != nil {
+		t.Fatalf("LoadSuiteResult() error: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("round trip mismatch:\n got: %+v\nwant: %+v", got, want)
+	}
+}
+
+func TestResolveCeiling(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "singlecontainer-results.json")
+	artifact := SuiteResult{Suite: "singlecontainer", Ceiling: 4000}
+	if _, err := artifact.Write(dir); err != nil {
+		t.Fatalf("Write() error: %v", err)
+	}
+	written := filepath.Join(dir, "benchmark", "singlecontainer-results.json")
+
+	t.Run("env wins over artifact", func(t *testing.T) {
+		got, err := ResolveCeiling(2000, written)
+		if err != nil {
+			t.Fatalf("ResolveCeiling() error: %v", err)
+		}
+		if got != 2000 {
+			t.Errorf("ResolveCeiling(2000, ...) = %d, want 2000", got)
+		}
+	})
+
+	t.Run("artifact used when env unset", func(t *testing.T) {
+		got, err := ResolveCeiling(0, written)
+		if err != nil {
+			t.Fatalf("ResolveCeiling() error: %v", err)
+		}
+		if got != 4000 {
+			t.Errorf("ResolveCeiling(0, artifact) = %d, want 4000", got)
+		}
+	})
+
+	t.Run("missing artifact and env unset is an error", func(t *testing.T) {
+		_, err := ResolveCeiling(0, path)
+		if err == nil {
+			t.Fatal("ResolveCeiling(0, missing) returned nil error")
+		}
+		if !strings.Contains(err.Error(), "BENCHMARK_CEILING") {
+			t.Errorf("error %q does not mention BENCHMARK_CEILING", err)
+		}
+		if !strings.Contains(err.Error(), "singlecontainer") {
+			t.Errorf("error %q does not mention running singlecontainer first", err)
+		}
+	})
+}
+
+func TestSummary(t *testing.T) {
+	r := SuiteResult{
+		Suite: "singlecontainer",
+		Rungs: []RungResult{
+			{Loaders: 2, Rate: 1000, Sent: 1000, Received: 1000, Throughput: 1000, LossRatio: 0,
+				Resources: ResourceStats{MeanCores: 0.1, PeakCores: 0.2, MeanBytes: 1 << 20, PeakBytes: 2 << 20}},
+			{Loaders: 2, Rate: 2000, Sent: 2000, Received: 1990, Throughput: 1990, LossRatio: 0.005,
+				Resources: ResourceStats{MeanCores: 0.3, PeakCores: 0.5, MeanBytes: 3 << 20, PeakBytes: 4 << 20}},
+			{Loaders: 2, Rate: 4000, Sent: 4000, Received: 3000, Throughput: 3000, LossRatio: 0.25,
+				Resources: ResourceStats{MeanCores: 0.9, PeakCores: 1.2, MeanBytes: 5 << 20, PeakBytes: 6 << 20}},
+		},
+		Ceiling: 2000,
+	}
+
+	out := r.Summary()
+	for _, header := range []string{"Loaders", "Rate", "Sent", "Received", "Throughput", "Loss", "CPU", "Mem"} {
+		if !strings.Contains(out, header) {
+			t.Errorf("Summary() missing header %q:\n%s", header, out)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	// header + one line per rung
+	if len(lines) != 1+len(r.Rungs) {
+		t.Fatalf("Summary() has %d lines, want %d:\n%s", len(lines), 1+len(r.Rungs), out)
+	}
+	for i, rung := range r.Rungs {
+		fields := strings.Fields(lines[1+i])
+		if len(fields) < 2 || fields[1] != strconv.Itoa(rung.Rate) {
+			t.Errorf("row %d does not carry rate %d: %q", i, rung.Rate, lines[1+i])
+		}
+	}
+	ceilingLines := 0
+	for _, line := range lines[1:] {
+		if strings.Contains(line, "<- ceiling") {
+			ceilingLines++
+			if !strings.Contains(line, "2000") {
+				t.Errorf("ceiling marker on wrong row: %q", line)
+			}
+		}
+	}
+	if ceilingLines != 1 {
+		t.Errorf("expected exactly one ceiling row, got %d:\n%s", ceilingLines, out)
+	}
+}

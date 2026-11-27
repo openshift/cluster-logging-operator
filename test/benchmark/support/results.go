@@ -1,0 +1,140 @@
+package support
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
+)
+
+// ResourceStats summarizes the resource usage observed for a rung. Cores are
+// CPU cores in use; bytes are memory in bytes.
+type ResourceStats struct {
+	Samples   int     `json:"samples"`
+	MeanCores float64 `json:"meanCores"`
+	PeakCores float64 `json:"peakCores"`
+	MeanBytes float64 `json:"meanBytes"`
+	PeakBytes float64 `json:"peakBytes"`
+	Source    string  `json:"source"`
+}
+
+// RungResult is the outcome of driving one offered rate with a given number of
+// loaders.
+type RungResult struct {
+	Loaders    int           `json:"loaders"`
+	Rate       int           `json:"rate"`
+	Sent       int           `json:"sent"`
+	Received   int           `json:"received"`
+	Throughput float64       `json:"throughput"`
+	LossRatio  float64       `json:"lossRatio"`
+	Resources  ResourceStats `json:"resources"`
+}
+
+// SuiteResult is the artifact written by a benchmark suite.
+type SuiteResult struct {
+	Suite          string       `json:"suite"`
+	Timestamp      time.Time    `json:"timestamp"`
+	Seed           int64        `json:"seed"`
+	ClusterVersion string       `json:"clusterVersion"`
+	Rungs          []RungResult `json:"rungs"`
+	Ceiling        int          `json:"ceiling"`
+}
+
+// ComputeLossRatio returns the fraction of sent records that were not received
+// as unique records. It returns 0 when nothing was sent.
+func ComputeLossRatio(sent, receivedUnique int) float64 {
+	if sent == 0 {
+		return 0
+	}
+	return float64(sent-receivedUnique) / float64(sent)
+}
+
+// ComputeCeiling returns the highest rate among rungs whose loss ratio does not
+// exceed maxLoss, or 0 if no rung qualifies.
+func ComputeCeiling(rungs []RungResult, maxLoss float64) int {
+	ceiling := 0
+	for _, r := range rungs {
+		if r.LossRatio <= maxLoss && r.Rate > ceiling {
+			ceiling = r.Rate
+		}
+	}
+	return ceiling
+}
+
+// Write stores the result as JSON at <dir>/benchmark/<Suite>-results.json,
+// creating directories as needed, and returns the path written.
+func (r SuiteResult) Write(dir string) (string, error) {
+	if r.Suite == "" {
+		return "", errors.New("cannot write benchmark results without a suite name")
+	}
+	benchDir := filepath.Join(dir, "benchmark")
+	if err := os.MkdirAll(benchDir, 0o755); err != nil {
+		return "", fmt.Errorf("creating %s: %w", benchDir, err)
+	}
+	data, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("encoding %s results: %w", r.Suite, err)
+	}
+	path := filepath.Join(benchDir, r.Suite+"-results.json")
+	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+		return "", fmt.Errorf("writing %s: %w", path, err)
+	}
+	return path, nil
+}
+
+// LoadSuiteResult reads a SuiteResult previously written by Write.
+func LoadSuiteResult(path string) (SuiteResult, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return SuiteResult{}, fmt.Errorf("reading benchmark results: %w", err)
+	}
+	var r SuiteResult
+	if err := json.Unmarshal(data, &r); err != nil {
+		return SuiteResult{}, fmt.Errorf("decoding benchmark results %s: %w", path, err)
+	}
+	return r, nil
+}
+
+// ResolveCeiling returns the rate ceiling to use. A positive envCeiling
+// (BENCHMARK_CEILING) takes precedence; otherwise the ceiling is read from the
+// singlecontainer artifact at artifactPath.
+func ResolveCeiling(envCeiling int, artifactPath string) (int, error) {
+	if envCeiling > 0 {
+		return envCeiling, nil
+	}
+	r, err := LoadSuiteResult(artifactPath)
+	if err != nil {
+		return 0, fmt.Errorf("no rate ceiling available: run the singlecontainer suite first or set BENCHMARK_CEILING: %w", err)
+	}
+	if r.Ceiling <= 0 {
+		return 0, fmt.Errorf("no rate ceiling available in %s: no rung met the loss threshold; run the singlecontainer suite with a lower rate ladder or set BENCHMARK_CEILING", artifactPath)
+	}
+	return r.Ceiling, nil
+}
+
+// Summary renders the rungs as a fixed-width table. The row matching the
+// suite's ceiling is marked with "<- ceiling".
+func (r SuiteResult) Summary() string {
+	var sb strings.Builder
+	tw := tabwriter.NewWriter(&sb, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "Loaders\tRate\tSent\tReceived\tThroughput\tLoss%\tCPU mean\tCPU peak\tMem mean (MiB)\tMem peak (MiB)")
+	for _, rung := range r.Rungs {
+		marker := ""
+		if rung.Rate == r.Ceiling {
+			marker = "<- ceiling"
+		}
+		fmt.Fprintf(tw, "%d\t%d\t%d\t%d\t%.1f\t%.2f\t%.3f\t%.3f\t%.1f\t%.1f\t%s\n",
+			rung.Loaders, rung.Rate, rung.Sent, rung.Received, rung.Throughput,
+			rung.LossRatio*100,
+			rung.Resources.MeanCores, rung.Resources.PeakCores,
+			rung.Resources.MeanBytes/(1<<20), rung.Resources.PeakBytes/(1<<20),
+			marker)
+	}
+	// Flush errors cannot occur: the writer targets an in-memory builder.
+	_ = tw.Flush()
+	return sb.String()
+}

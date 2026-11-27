@@ -91,4 +91,5 @@ tags
 .cache/
 .target/
 
-.claude/settings.local.jsontest-output/
+.claude/settings.local.json
+test-output/

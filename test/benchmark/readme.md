@@ -39,3 +39,5 @@ Run `singlecontainer` first: `horizontal` reads the ceiling from
 Written as JSON to `$ARTIFACT_DIR/benchmark/<suite>-results.json`
 (`singlecontainer-results.json`, `horizontal-results.json`); the rung table is
 printed to the test output.
+
+Resource figures can be zero when the run window is shorter than the metrics scrape interval; the suites now fail such rungs. Use a `BENCHMARK_RUN_DURATION` of at least ~45s.

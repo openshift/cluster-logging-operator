@@ -43,6 +43,8 @@ var _ = Describe("[benchmark] viaq v1 single-container throughput ceiling", Labe
 			fmt.Fprintf(GinkgoWriter, "rung rate=%d sent=%d received=%d loss=%.4f cpu(mean)=%.3f mem(mean MiB)=%.1f source=%s\n",
 				rung.Rate, rung.Sent, rung.Received, rung.LossRatio,
 				rung.Resources.MeanCores, rung.Resources.MeanBytes/(1<<20), rung.Resources.Source)
+			Expect(rung.Resources.Samples).To(BeNumerically(">", 0),
+				"no resource samples collected (source=%s); increase BENCHMARK_RUN_DURATION or check metrics access", rung.Resources.Source)
 			if i == 0 {
 				Expect(rung.LossRatio).To(BeZero(), "the first (baseline) rung must be lossless")
 			}

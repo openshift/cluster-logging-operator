@@ -53,6 +53,8 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 				rung.Resources.MeanCores, rung.Resources.MeanBytes/(1<<20), rung.Resources.Source)
 			Expect(rung.LossRatio).To(BeNumerically("<=", cfg.MaxLossRatio),
 				"loss with %d loaders sharing %d lps exceeded the ceiling criterion", n, ceiling)
+			Expect(rung.Resources.Samples).To(BeNumerically(">", 0),
+				"no resource samples collected (source=%s); increase BENCHMARK_RUN_DURATION or check metrics access", rung.Resources.Source)
 		}
 
 		path, err := result.Write(cfg.ArtifactDir)

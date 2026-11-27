@@ -5,11 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"sort"
-	"strconv"
-	"strings"
-	"syscall"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -17,97 +12,6 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/runtime"
 	corev1 "k8s.io/api/core/v1"
 )
-
-var _ = Describe("LoaderScript", func() {
-	It("waits for start, then emits at rate and stays alive", func() {
-		dir := tempDir()
-		corpus := filepath.Join(dir, "corpus.log")
-		script := filepath.Join(dir, "run.sh")
-		body := "alpha " + SeqToken + "\nbeta " + SeqToken + "\ngamma " + SeqToken + "\n"
-		Expect(os.WriteFile(corpus, []byte(body), 0644)).To(Succeed())
-		Expect(os.WriteFile(script, []byte(LoaderScript()), 0755)).To(Succeed())
-		sentFile := filepath.Join("/tmp", "sent-3")
-		_ = os.Remove(sentFile)
-		startFile := filepath.Join(dir, "start")
-
-		cmd := exec.Command("sh", script)
-		cmd.Env = append(os.Environ(), "LINES_PER_SEC=50", "DURATION_SEC=2", "LOADER_ID=3", "CORPUS="+corpus, "START_FILE="+startFile, "TMPDIR="+dir)
-		// own process group so the kill below also reaps the script's sleep child
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		outFile := filepath.Join(dir, "out.log")
-		f, err := os.Create(outFile)
-		Expect(err).ToNot(HaveOccurred())
-		DeferCleanup(f.Close)
-		cmd.Stdout = f
-		Expect(cmd.Start()).To(Succeed())
-		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
-		DeferCleanup(func() {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			<-done
-		})
-
-		// Before the start signal: alive, nothing emitted, no sent file.
-		select {
-		case err := <-done:
-			Fail("script exited while waiting for the start signal: " + errString(err))
-		case <-time.After(2500 * time.Millisecond):
-		}
-		outBytes, _ := os.ReadFile(outFile)
-		Expect(outBytes).To(BeEmpty(), "script emitted bytes before %s existed", startFile)
-		_, err = os.Stat(sentFile)
-		Expect(err).To(HaveOccurred(), "sent file written before the start signal")
-
-		Expect(os.WriteFile(startFile, nil, 0644)).To(Succeed())
-		// Release latency (<=1s) + 2s window + final sleep: allow up to 8s.
-		deadline := time.Now().Add(8 * time.Second)
-		for {
-			if _, err := os.Stat(sentFile); err == nil {
-				break
-			}
-			if time.Now().After(deadline) {
-				Fail("sent-count file never appeared after the start signal")
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		select {
-		case err := <-done:
-			Fail("script exited after emission window (must idle forever): " + errString(err))
-		case <-time.After(time.Second):
-		}
-
-		outBytes, _ = os.ReadFile(outFile)
-		lines := strings.Split(strings.TrimRight(string(outBytes), "\n"), "\n")
-		Expect(len(lines)).To(BeNumerically(">=", 50))
-		Expect(len(lines)).To(BeNumerically("<=", 150))
-		re := regexp.MustCompile(` loader=3 seq=[0-9]+$`)
-		var seqs []int
-		seen := map[int]bool{}
-		for _, l := range lines {
-			Expect(re.MatchString(l)).To(BeTrue(), "line does not match: %q", l)
-			Expect(l).ToNot(ContainSubstring(SeqToken), "line contains literal token")
-			f := strings.Split(l, "seq=")
-			n, _ := strconv.Atoi(f[1])
-			Expect(seen[n]).To(BeFalse(), "duplicate seq %d", n)
-			seen[n] = true
-			seqs = append(seqs, n)
-		}
-		sort.Ints(seqs)
-		for i, n := range seqs {
-			Expect(n).To(Equal(i), "seqs not contiguous from 0: index %d has %d", i, n)
-		}
-		got, err := os.ReadFile(sentFile)
-		Expect(err).ToNot(HaveOccurred(), "sent-count file missing")
-		Expect(strings.TrimSpace(string(got))).To(Equal(strconv.Itoa(len(lines))))
-	})
-})
-
-func errString(err error) string {
-	if err == nil {
-		return "<nil>"
-	}
-	return err.Error()
-}
 
 var _ = Describe("PollSentCount", func() {
 	It("retries through missing and empty reads until a count appears", func() {
@@ -185,62 +89,80 @@ var _ = Describe("ParseCount", func() {
 	})
 })
 
+var _ = Describe("NewPayloadConfigMap", func() {
+	It("stores the payload JSON under payload.json", func() {
+		cm := NewPayloadConfigMap("ns", "loader-payload", []byte(`{"seed":1}`))
+		Expect(cm.Namespace).To(Equal("ns"))
+		Expect(cm.Name).To(Equal("loader-payload"))
+		Expect(cm.Data).To(Equal(map[string]string{"payload.json": `{"seed":1}`}))
+	})
+})
+
 var _ = Describe("LoaderVisitor", func() {
-	It("adds the corpus volume and a configured loader container", func() {
-		pod := &corev1.Pod{}
-		b := runtime.NewPodBuilder(pod)
-		v := LoaderVisitor("cm", LoaderSpec{Name: "loader-0", RatePerSecond: 1000, Duration: 2 * time.Minute})
-		Expect(v(b)).To(Succeed())
-		var vol *corev1.Volume
+	const image = "example.com/load-client:test"
+
+	volume := func(pod *corev1.Pod, name string) *corev1.Volume {
 		for i := range pod.Spec.Volumes {
-			if pod.Spec.Volumes[i].Name == "loader-corpus" {
-				vol = &pod.Spec.Volumes[i]
+			if pod.Spec.Volumes[i].Name == name {
+				return &pod.Spec.Volumes[i]
 			}
 		}
+		return nil
+	}
+
+	It("adds the payload volume and a configured load-client container", func() {
+		pod := &corev1.Pod{}
+		b := runtime.NewPodBuilder(pod)
+		v := LoaderVisitor(image, "cm", LoaderSpec{Name: "loader-0", RatePerSecond: 1000, Duration: 2 * time.Minute})
+		Expect(v(b)).To(Succeed())
+		vol := volume(pod, "loader-payload")
 		Expect(vol).ToNot(BeNil(), "missing configmap volume: %+v", pod.Spec.Volumes)
-		Expect(vol.ConfigMap).ToNot(BeNil(), "missing configmap volume: %+v", pod.Spec.Volumes)
+		Expect(vol.ConfigMap).ToNot(BeNil())
 		Expect(vol.ConfigMap.Name).To(Equal("cm"))
 		Expect(pod.Spec.Containers).To(HaveLen(1))
 		c := pod.Spec.Containers[0]
 		Expect(c.Name).To(Equal("loader-0"))
-		Expect(c.Image).To(Equal(LoaderImage))
-		Expect(strings.Join(append(append([]string{}, c.Command...), c.Args...), " ")).To(Equal("sh /tmp/loader/run.sh"))
-		env := map[string]string{}
-		for _, e := range c.Env {
-			env[e.Name] = e.Value
-		}
-		for k, want := range map[string]string{"LINES_PER_SEC": "1000", "DURATION_SEC": "120", "LOADER_ID": "0", "CORPUS": "/tmp/loader/corpus.log"} {
-			Expect(env).To(HaveKeyWithValue(k, want))
-		}
+		Expect(c.Image).To(Equal(image))
+		Expect(c.Command).To(BeEmpty())
+		Expect(c.Env).To(BeEmpty())
+		Expect(c.Args).To(Equal([]string{
+			"--command=generate",
+			"--destination=stdout",
+			"--log-format=raw",
+			"--log-type=config",
+			"--payload-config=/tmp/loader/payload.json",
+			"--logs-per-second=1000",
+			"--loader-id=0",
+			"--start-signal-file=/tmp/loader-start/start",
+			"--duration=120s",
+			"--sent-count-file=/tmp/sent-0",
+		}))
 		Expect(c.VolumeMounts).To(HaveLen(2))
-		Expect(c.VolumeMounts[0].Name).To(Equal("loader-corpus"))
+		Expect(c.VolumeMounts[0].Name).To(Equal("loader-payload"))
 		Expect(c.VolumeMounts[0].MountPath).To(Equal("/tmp/loader"))
 	})
 
-	It("shares one start-signal emptyDir across every loader container", func() {
+	It("gives each loader its own rate, id, duration and sent file, sharing one start-signal emptyDir", func() {
 		pod := &corev1.Pod{}
 		b := runtime.NewPodBuilder(pod)
 		specs := []LoaderSpec{
-			{Name: "loader-0", RatePerSecond: 10, Duration: time.Minute},
+			{Name: "loader-0", RatePerSecond: 11, Duration: time.Minute},
 			{Name: "loader-1", RatePerSecond: 10, Duration: time.Minute},
-			{Name: "loader-2", RatePerSecond: 10, Duration: time.Minute},
+			{Name: "loader-2", RatePerSecond: 10, Duration: 90 * time.Second},
 		}
-		Expect(LoaderVisitor("cm", specs...)(b)).To(Succeed())
-		var vol *corev1.Volume
-		for i := range pod.Spec.Volumes {
-			if pod.Spec.Volumes[i].Name == "loader-start" {
-				vol = &pod.Spec.Volumes[i]
-			}
-		}
+		Expect(LoaderVisitor(image, "cm", specs...)(b)).To(Succeed())
+		vol := volume(pod, "loader-start")
 		Expect(vol).ToNot(BeNil(), "missing start volume: %+v", pod.Spec.Volumes)
 		Expect(vol.EmptyDir).ToNot(BeNil())
 		Expect(pod.Spec.Containers).To(HaveLen(3))
-		for _, c := range pod.Spec.Containers {
-			env := map[string]string{}
-			for _, e := range c.Env {
-				env[e.Name] = e.Value
-			}
-			Expect(env).To(HaveKeyWithValue("START_FILE", "/tmp/loader-start/start"), c.Name)
+		wantArgs := [][]string{
+			{"--logs-per-second=11", "--loader-id=0", "--duration=60s", "--sent-count-file=/tmp/sent-0"},
+			{"--logs-per-second=10", "--loader-id=1", "--duration=60s", "--sent-count-file=/tmp/sent-1"},
+			{"--logs-per-second=10", "--loader-id=2", "--duration=90s", "--sent-count-file=/tmp/sent-2"},
+		}
+		for i, c := range pod.Spec.Containers {
+			Expect(c.Args).To(ContainElements(wantArgs[i]), c.Name)
+			Expect(c.Args).To(ContainElement("--start-signal-file=/tmp/loader-start/start"), c.Name)
 			var mounted bool
 			for _, m := range c.VolumeMounts {
 				if m.Name == "loader-start" && m.MountPath == "/tmp/loader-start" {

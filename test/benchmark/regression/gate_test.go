@@ -169,7 +169,7 @@ func gatePlan(cfg support.Config, base support.Baseline) plan {
 // completes. Measurement problems that do not abort the run (no resource
 // samples, unfittable curves) are returned as failures.
 func measure(cfg support.Config, p plan) (support.Baseline, []string) {
-	corpus := support.GenerateCorpus(p.seed, cfg.CorpusSize)
+	doc := support.NewPayloadConfigDoc(p.seed)
 	clusterVersion := support.ClusterVersion()
 	result := support.SuiteResult{
 		Suite:          suiteName,
@@ -198,14 +198,14 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 	reps := make([]support.RungResult, 0, p.reps)
 	for i := 0; i < p.reps; i++ {
 		fmt.Fprintf(GinkgoWriter, "fixed rung %d/%d at %d lps\n", i+1, p.reps, p.rate)
-		r := runRung(1, p.rate, p.runDuration, cfg, corpus)
+		r := runRung(1, p.rate, p.runDuration, cfg, doc)
 		record(r)
 		reps = append(reps, r)
 	}
 	horizontal := make([]support.RungResult, 0, len(p.loaders))
 	for _, n := range p.loaders {
 		fmt.Fprintf(GinkgoWriter, "horizontal sweep: %d loaders sharing %d lps\n", n, p.ceiling)
-		r := runRung(n, p.ceiling, p.runDuration, cfg, corpus)
+		r := runRung(n, p.ceiling, p.runDuration, cfg, doc)
 		record(r)
 		horizontal = append(horizontal, r)
 	}
@@ -267,13 +267,13 @@ func plotCurves(artifactDir string, got support.Baseline, base map[string]suppor
 // the loaders (sampling resources over exactly the emission window), measures
 // the time until the receiver has consumed every sent record, waits for the
 // receiver count to settle and tears down.
-func runRung(n, total int, runDuration time.Duration, cfg support.Config, corpus []string) support.RungResult {
+func runRung(n, total int, runDuration time.Duration, cfg support.Config, doc support.PayloadConfigDoc) support.RungResult {
 	rates := support.DivideRate(total, n)
 	specs := make([]support.LoaderSpec, n)
 	for i := range specs {
 		specs[i] = support.LoaderSpec{Name: fmt.Sprintf("loader-%d", i), RatePerSecond: rates[i], Duration: runDuration}
 	}
-	fw, err := support.DeployBenchmarkFramework(corpus, specs...)
+	fw, err := support.DeployBenchmarkFramework(cfg.LoadClientImage, doc, specs...)
 	Expect(err).ToNot(HaveOccurred())
 	defer fw.Cleanup()
 

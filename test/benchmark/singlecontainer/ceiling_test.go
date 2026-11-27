@@ -32,7 +32,7 @@ var _ = Describe("[benchmark] viaq v1 single-container throughput ceiling", Labe
 	})
 
 	It("measures cpu, memory and loss while stepping up single-loader load", func() {
-		corpus := support.GenerateCorpus(cfg.Seed, cfg.CorpusSize)
+		doc := support.NewPayloadConfigDoc(cfg.Seed)
 		result := support.SuiteResult{
 			Suite:          "singlecontainer",
 			Timestamp:      time.Now(),
@@ -41,7 +41,7 @@ var _ = Describe("[benchmark] viaq v1 single-container throughput ceiling", Labe
 		}
 
 		for i, rate := range cfg.Rates {
-			out := runRung(i, rate, cfg, corpus)
+			out := runRung(i, rate, cfg, doc)
 			rung := out.rung
 			fmt.Fprintln(GinkgoWriter, support.FormatRung(rung))
 
@@ -79,9 +79,9 @@ type rungOutcome struct {
 // available, releases one loader for the emission window (sampling resources
 // over exactly that window), waits for the receiver to drain and tears
 // everything down.
-func runRung(idx, rate int, cfg support.Config, corpus []string) rungOutcome {
+func runRung(idx, rate int, cfg support.Config, doc support.PayloadConfigDoc) rungOutcome {
 	loader := support.LoaderSpec{Name: "loader-0", RatePerSecond: rate, Duration: cfg.RunDuration}
-	fw, err := support.DeployBenchmarkFramework(corpus, loader)
+	fw, err := support.DeployBenchmarkFramework(cfg.LoadClientImage, doc, loader)
 	Expect(err).ToNot(HaveOccurred())
 	defer fw.Cleanup()
 

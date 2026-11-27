@@ -39,7 +39,7 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 			Fail(fmt.Sprintf("cannot resolve ceiling (run the singlecontainer suite or set BENCHMARK_CEILING): %v", err))
 		}
 
-		corpus := support.GenerateCorpus(cfg.Seed, cfg.CorpusSize)
+		doc := support.NewPayloadConfigDoc(cfg.Seed)
 		result := support.SuiteResult{
 			Suite:          "horizontal",
 			Timestamp:      time.Now(),
@@ -53,7 +53,7 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 		// measured results nor skip the remaining loader counts.
 		var failures []string
 		for _, n := range cfg.Loaders {
-			rung := runRung(n, ceiling, cfg, corpus)
+			rung := runRung(n, ceiling, cfg, doc)
 			fmt.Fprintln(GinkgoWriter, support.FormatRung(rung))
 			result.Rungs = append(result.Rungs, rung)
 			path, err := result.Write(cfg.ArtifactDir)
@@ -80,13 +80,13 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 // records per second, waits until collector metrics are available, releases
 // the loaders (sampling resources over exactly the emission window), waits for
 // the receiver to drain and tears down.
-func runRung(n, total int, cfg support.Config, corpus []string) support.RungResult {
+func runRung(n, total int, cfg support.Config, doc support.PayloadConfigDoc) support.RungResult {
 	rates := support.DivideRate(total, n)
 	specs := make([]support.LoaderSpec, n)
 	for i := range specs {
 		specs[i] = support.LoaderSpec{Name: fmt.Sprintf("loader-%d", i), RatePerSecond: rates[i], Duration: cfg.RunDuration}
 	}
-	fw, err := support.DeployBenchmarkFramework(corpus, specs...)
+	fw, err := support.DeployBenchmarkFramework(cfg.LoadClientImage, doc, specs...)
 	Expect(err).ToNot(HaveOccurred())
 	defer fw.Cleanup()
 

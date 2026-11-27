@@ -2,87 +2,63 @@ package support
 
 import (
 	"encoding/json"
-	"regexp"
+	"math"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-var (
-	klogLine      = regexp.MustCompile(`^[IWEF]\d{4} `)
-	timestampLine = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ [A-Z]+ `)
-	keywordLine   = regexp.MustCompile(`^[A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2} `)
-)
+var _ = Describe("NewPayloadConfigDoc", func() {
+	It("carries the seed and the six level-format families with their weights", func() {
+		doc := NewPayloadConfigDoc(7)
+		Expect(doc.Seed).To(BeEquivalentTo(7))
+		Expect(doc.Templates).To(HaveLen(6))
+		var weights []float64
+		for _, t := range doc.Templates {
+			weights = append(weights, t.Weight)
+		}
+		Expect(weights).To(Equal([]float64{0.40, 0.20, 0.15, 0.10, 0.10, 0.05}))
 
-// classifyLine returns the template family a corpus line belongs to, using the
-// same anchors the family's level detection relies on.
-func classifyLine(line string) string {
-	switch {
-	case klogLine.MatchString(line):
-		return "klog"
-	case strings.HasPrefix(line, "{"):
-		return "json"
-	case strings.Contains(line, "level="):
-		return "logfmt"
-	case timestampLine.MatchString(line):
-		return "timestamp"
-	case keywordLine.MatchString(line):
-		return "keyword"
-	default:
-		return "plain"
-	}
-}
-
-var _ = Describe("GenerateCorpus", func() {
-	It("is deterministic for a given seed and size", func() {
-		first := GenerateCorpus(7, 500)
-		second := GenerateCorpus(7, 500)
-		Expect(first).To(Equal(second), "GenerateCorpus(7, 500) produced different slices on repeated calls")
-		Expect(first).To(HaveLen(500))
+		msgs := doc.Templates
+		Expect(msgs[0].Message).To(MatchRegexp(`^[IWEF]\d{4} `))
+		Expect(msgs[1].Message).To(ContainSubstring("level="))
+		Expect(msgs[2].Message).To(HavePrefix("{"))
+		Expect(msgs[3].Message).To(MatchRegexp(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ [A-Z]+ `))
+		Expect(msgs[4].Message).To(MatchRegexp(`^[A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2} `))
+		Expect(msgs[5].Message).To(HavePrefix("successfully reconciled"))
 	})
 
-	It("produces the expected family distribution", func() {
-		counts := map[string]int{}
-		for _, line := range GenerateCorpus(1, 1000) {
-			counts[classifyLine(line)]++
+	It("ends every message with both placeholders exactly once", func() {
+		for _, t := range NewPayloadConfigDoc(1).Templates {
+			Expect(t.Message).To(HaveSuffix(" loader={{LOADER_ID}} seq={{SEQ}}"))
+			Expect(strings.Count(t.Message, "{{SEQ}}")).To(Equal(1), t.Message)
+			Expect(strings.Count(t.Message, "{{LOADER_ID}}")).To(Equal(1), t.Message)
 		}
-		Expect(counts).To(Equal(map[string]int{
-			"klog":      400,
-			"logfmt":    200,
-			"json":      150,
-			"timestamp": 100,
-			"keyword":   100,
-			"plain":     50,
-		}))
 	})
 
-	It("covers every format with a valid anchor and one sequence token per line", func() {
-		lines := GenerateCorpus(3, 600)
-		seen := map[string]bool{}
-		for i, line := range lines {
-			Expect(strings.Count(line, SeqToken)).To(Equal(1), "line %d: expected exactly one %s: %q", i, SeqToken, line)
-			family := classifyLine(line)
-			seen[family] = true
-			switch family {
-			case "klog":
-				Expect(klogLine.MatchString(line)).To(BeTrue(), "line %d: klog anchor missing: %q", i, line)
-			case "logfmt":
-				Expect(line).To(ContainSubstring("level="), "line %d: logfmt level= missing", i)
-			case "json":
-				var m map[string]any
-				Expect(json.Unmarshal([]byte(line), &m)).To(Succeed(), "line %d: json does not unmarshal: %q", i, line)
-				Expect(m).To(HaveKey("level"), "line %d: json missing level key: %q", i, line)
-			case "timestamp":
-				Expect(timestampLine.MatchString(line)).To(BeTrue(), "line %d: timestamp anchor missing: %q", i, line)
-			case "keyword":
-				Expect(keywordLine.MatchString(line)).To(BeTrue(), "line %d: keyword anchor missing: %q", i, line)
-			case "plain":
-				// classifyLine already ruled out every other family.
-			}
+	It("has weights summing to 1.0", func() {
+		var sum float64
+		for _, t := range NewPayloadConfigDoc(1).Templates {
+			sum += t.Weight
 		}
-		for _, family := range []string{"klog", "logfmt", "json", "timestamp", "keyword", "plain"} {
-			Expect(seen).To(HaveKeyWithValue(family, true), "family %s never generated", family)
-		}
+		Expect(math.Abs(sum - 1.0)).To(BeNumerically("<", 1e-9))
+	})
+
+	It("round-trips through JSON with the load-client field names", func() {
+		doc := NewPayloadConfigDoc(42)
+		raw, err := doc.JSON()
+		Expect(err).ToNot(HaveOccurred())
+		var back PayloadConfigDoc
+		Expect(json.Unmarshal(raw, &back)).To(Succeed())
+		Expect(back).To(Equal(doc))
+
+		var generic map[string]any
+		Expect(json.Unmarshal(raw, &generic)).To(Succeed())
+		Expect(generic).To(HaveKey("seed"))
+		Expect(generic).To(HaveKey("templates"))
+		first := generic["templates"].([]any)[0].(map[string]any)
+		Expect(first).To(HaveKey("weight"))
+		Expect(first).To(HaveKey("message"))
 	})
 })

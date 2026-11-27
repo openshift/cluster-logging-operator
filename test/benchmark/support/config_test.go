@@ -19,6 +19,7 @@ var benchmarkEnvVars = []string{
 	"BENCHMARK_LOADERS",
 	"BENCHMARK_CEILING",
 	"BENCHMARK_SEED",
+	"BENCHMARK_LOAD_CLIENT_IMAGE",
 	"ARTIFACT_DIR",
 }
 
@@ -61,7 +62,7 @@ var _ = Describe("LoadConfig", func() {
 		Expect(cfg.Loaders).To(Equal([]int{10, 20, 30, 40, 50, 60, 70, 80}))
 		Expect(cfg.Ceiling).To(BeZero(), "Ceiling: want 0 (unset)")
 		Expect(cfg.Seed).To(BeEquivalentTo(1))
-		Expect(cfg.CorpusSize).To(Equal(2000))
+		Expect(cfg.LoadClientImage).To(Equal("quay.io/openshift-logging/cluster-logging-load-client:0.3"))
 		Expect(filepath.IsAbs(cfg.ArtifactDir)).To(BeTrue(), "ArtifactDir: want absolute path, got %q", cfg.ArtifactDir)
 		Expect(cfg.ArtifactDir).To(HaveSuffix(string(filepath.Separator) + "test-output"))
 	})
@@ -76,6 +77,7 @@ var _ = Describe("LoadConfig", func() {
 		setEnv("BENCHMARK_LOADERS", "3,5")
 		setEnv("BENCHMARK_CEILING", "6000")
 		setEnv("BENCHMARK_SEED", "42")
+		setEnv("BENCHMARK_LOAD_CLIENT_IMAGE", "image-registry.openshift-image-registry.svc:5000/openshift/cluster-logging-load-client:0.3")
 		setEnv("ARTIFACT_DIR", "/tmp/bench-artifacts")
 
 		cfg, err := LoadConfig()
@@ -90,6 +92,7 @@ var _ = Describe("LoadConfig", func() {
 		Expect(cfg.Loaders).To(Equal([]int{3, 5}))
 		Expect(cfg.Ceiling).To(Equal(6000))
 		Expect(cfg.Seed).To(BeEquivalentTo(42))
+		Expect(cfg.LoadClientImage).To(Equal("image-registry.openshift-image-registry.svc:5000/openshift/cluster-logging-load-client:0.3"))
 		Expect(cfg.ArtifactDir).To(Equal("/tmp/bench-artifacts"))
 	})
 
@@ -133,6 +136,7 @@ var _ = Describe("LoadConfig", func() {
 		Entry("loaders", "BENCHMARK_LOADERS", "2,bar"),
 		Entry("loss ratio", "BENCHMARK_MAX_LOSS_RATIO", "lots"),
 		Entry("seed", "BENCHMARK_SEED", "one"),
+		Entry("empty load client image", "BENCHMARK_LOAD_CLIENT_IMAGE", "  "),
 		Entry("ceiling", "BENCHMARK_CEILING", "high"),
 		Entry("settle duration", "BENCHMARK_SETTLE_DURATION", "soon"),
 		Entry("sample interval", "BENCHMARK_SAMPLE_INTERVAL", "often"),

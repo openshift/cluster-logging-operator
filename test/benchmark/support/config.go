@@ -35,8 +35,9 @@ type Config struct {
 	ArtifactDir string
 	// Seed seeds deterministic payload generation.
 	Seed int64
-	// CorpusSize is the number of payload lines in the generated corpus.
-	CorpusSize int
+	// LoadClientImage is the cluster-logging-load-client image run by the
+	// loader containers (BENCHMARK_LOAD_CLIENT_IMAGE).
+	LoadClientImage string
 
 	// RegressionRate is the fixed-load rung rate (lps) of the regression suite.
 	RegressionRate int
@@ -55,6 +56,10 @@ type Config struct {
 	RegenerateBaseline bool
 }
 
+// DefaultLoadClientImage is the loader image; :0.3 is the first release with
+// the config payload feature the benchmark depends on.
+const DefaultLoadClientImage = "quay.io/openshift-logging/cluster-logging-load-client:0.3"
+
 // DefaultLoaders are the default horizontal loader counts; the regression
 // baseline is always generated at these counts.
 var DefaultLoaders = []int{10, 20, 30, 40, 50, 60, 70, 80}
@@ -65,16 +70,16 @@ var DefaultLoaders = []int{10, 20, 30, 40, 50, 60, 70, 80}
 // entries, durations/intervals under 1s, a negative loss ratio or ceiling.
 func LoadConfig() (Config, error) {
 	cfg := Config{
-		RunBenchmark:   os.Getenv("RUN_BENCHMARK_TESTS") == "true",
-		Rates:          []int{1000, 2000, 4000, 8000, 16000},
-		RunDuration:    2 * time.Minute,
-		SettleDuration: 15 * time.Second,
-		SampleInterval: 5 * time.Second,
-		MaxLossRatio:   0.01,
-		Loaders:        append([]int(nil), DefaultLoaders...),
-		Seed:           1,
-		CorpusSize:     2000,
-		ArtifactDir:    defaultArtifactDir(),
+		RunBenchmark:    os.Getenv("RUN_BENCHMARK_TESTS") == "true",
+		Rates:           []int{1000, 2000, 4000, 8000, 16000},
+		RunDuration:     2 * time.Minute,
+		SettleDuration:  15 * time.Second,
+		SampleInterval:  5 * time.Second,
+		MaxLossRatio:    0.01,
+		Loaders:         append([]int(nil), DefaultLoaders...),
+		Seed:            1,
+		LoadClientImage: DefaultLoadClientImage,
+		ArtifactDir:     defaultArtifactDir(),
 
 		RegressionRate:           1000,
 		RegressionReps:           3,
@@ -130,6 +135,12 @@ func LoadConfig() (Config, error) {
 		if cfg.Seed, err = strconv.ParseInt(v, 10, 64); err != nil {
 			return Config{}, fmt.Errorf("BENCHMARK_SEED: invalid integer %q: %w", v, err)
 		}
+	}
+	if v, ok := os.LookupEnv("BENCHMARK_LOAD_CLIENT_IMAGE"); ok {
+		if strings.TrimSpace(v) == "" {
+			return Config{}, fmt.Errorf("BENCHMARK_LOAD_CLIENT_IMAGE: must not be empty")
+		}
+		cfg.LoadClientImage = strings.TrimSpace(v)
 	}
 	if v, ok := os.LookupEnv("ARTIFACT_DIR"); ok {
 		cfg.ArtifactDir = v

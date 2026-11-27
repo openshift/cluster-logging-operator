@@ -17,6 +17,14 @@ thanos-querier with a service-account token.
 
 ## Running
 
+The Makefile target runs both suites in order (single-container ladder first,
+then the horizontal sweep) with the required image env vars and gating set:
+
+    export KUBECONFIG=/path/to/kubeconfig
+    make test-benchmark
+
+Or invoke the suites directly:
+
     export KUBECONFIG=/path/to/kubeconfig
     export RELATED_IMAGE_VECTOR=quay.io/openshift-logging/vector:v0.54.0
     export IMAGE_VECTOR_RECEIVER=quay.io/openshift-logging/vector:v0.54.0-devel
@@ -27,6 +35,8 @@ thanos-querier with a service-account token.
 Run `singlecontainer` first: `horizontal` reads the ceiling from
 `<repo-root>/test-output/benchmark/singlecontainer-results.json` unless
 `BENCHMARK_CEILING` is set. With neither it fails naming `BENCHMARK_CEILING`.
+Tuning variables (`BENCHMARK_*`) pass through to `make test-benchmark` from
+your environment.
 
 ## Tuning (environment variables)
 

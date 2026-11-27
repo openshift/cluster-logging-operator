@@ -276,6 +276,19 @@ test-helpers:
 		./test/helpers/... \
 		-ginkgo.no-color -timeout=40m -ginkgo.poll-progress-after='45s'
 
+.PHONY: test-benchmark
+test-benchmark: ## Run the viaq v1 benchmark suites against a cluster: the single-container ceiling ladder, then the horizontal load-division sweep. Requires oc credentials; tune with BENCHMARK_* env vars (see test/benchmark/readme.md).
+	RELATED_IMAGE_VECTOR=$(IMAGE_LOGGING_VECTOR) \
+	IMAGE_VECTOR_RECEIVER=$(IMAGE_VECTOR_RECEIVER) \
+	RUN_BENCHMARK_TESTS=true \
+	go test -v ./test/benchmark/singlecontainer/ \
+		-timeout=90m -ginkgo.no-color -ginkgo.poll-progress-after=10m
+	RELATED_IMAGE_VECTOR=$(IMAGE_LOGGING_VECTOR) \
+	IMAGE_VECTOR_RECEIVER=$(IMAGE_VECTOR_RECEIVER) \
+	RUN_BENCHMARK_TESTS=true \
+	go test -v ./test/benchmark/horizontal/ \
+		-timeout=90m -ginkgo.no-color -ginkgo.poll-progress-after=10m
+
 .PHONY: test-forwarder-generator
 test-forwarder-generator: bin/forwarder-generator
 	WATCH_NAMESPACE=openshift-logging bin/forwarder-generator --file hack/clusterlogforwarder/logforwarder.yaml > /dev/null

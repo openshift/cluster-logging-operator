@@ -289,6 +289,14 @@ test-benchmark: ## Run the viaq v1 benchmark suites against a cluster: the singl
 	go test -v ./test/benchmark/horizontal/ \
 		-timeout=90m -ginkgo.no-color -ginkgo.poll-progress-after=10m
 
+.PHONY: test-benchmark-regression
+test-benchmark-regression: ## Run the viaq v1 regression gate against a cluster: compares a run with test/benchmark/baseline/viaq-v1.json and fails on regressions. BENCHMARK_REGENERATE_BASELINE=true rewrites the baseline instead. Requires oc credentials (see test/benchmark/readme.md).
+	RELATED_IMAGE_VECTOR=$(IMAGE_LOGGING_VECTOR) \
+	IMAGE_VECTOR_RECEIVER=$(IMAGE_VECTOR_RECEIVER) \
+	RUN_BENCHMARK_TESTS=true \
+	go test -v ./test/benchmark/regression/ \
+		-timeout=180m -ginkgo.no-color -ginkgo.poll-progress-after=10m
+
 .PHONY: test-forwarder-generator
 test-forwarder-generator: bin/forwarder-generator
 	WATCH_NAMESPACE=openshift-logging bin/forwarder-generator --file hack/clusterlogforwarder/logforwarder.yaml > /dev/null

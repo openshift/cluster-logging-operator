@@ -1,11 +1,13 @@
 # Benchmark suites
 
-Two ginkgo suites measure the viaq v1 container pipeline on a live cluster:
+Three ginkgo suites exercise the viaq v1 container pipeline on a live cluster:
 
 - `singlecontainer/` steps a single loader up through `BENCHMARK_RATES` and records CPU, memory and loss to find the throughput ceiling.
 - `horizontal/` divides that ceiling across N loaders (`BENCHMARK_LOADERS`) and asserts loss stays within `BENCHMARK_MAX_LOSS_RATIO`.
+- `regression/` gates a change against the committed baseline
+  `baseline/viaq-v1.json` (see [Regression gating](#regression-gating)).
 
-Both are skipped unless `RUN_BENCHMARK_TESTS=true`. Every spec also carries the
+All are skipped unless `RUN_BENCHMARK_TESTS=true`. Every spec also carries the
 ginkgo label `benchmark`: select the suites with `--ginkgo.label-filter=benchmark`
 (`--label-filter=benchmark` with the ginkgo CLI) or exclude them from a broader
 run with `'!benchmark'`.
@@ -55,8 +57,20 @@ your environment.
 ## Results
 
 Written as JSON to `$ARTIFACT_DIR/benchmark/<suite>-results.json`
-(`singlecontainer-results.json`, `horizontal-results.json`); the rung table is
-printed to the test output.
+(`singlecontainer-results.json`, `horizontal-results.json`,
+`regression-results.json`); the rung table is printed to the test output. The
+horizontal and regression suites also write one PNG per fitted metric,
+`$ARTIFACT_DIR/benchmark/<suite>-<metric>.png` (`cpuMean`, `memMean`,
+`timeToConsumeMs` against loader count). A plot that cannot be drawn is logged
+as a warning; it never fails a run.
+
+Every rung records `timeToConsumeMs`: the wall-clock from loader release until
+the receiver's unique-sequence count reaches the sent count, polled every
+second and bounded by the framework's read timeout (5m). It includes the
+emission window, so it measures end-to-end consumption under backlog. A rung
+whose receiver never reaches the sent count (loss, or an estimated `sent`)
+records `-1` (`unreached` in the table); such a rung waits out that timeout
+before the usual settle check runs.
 
 Each rung waits until collector metrics are available (up to 3m after deploy)
 before releasing the loaders, and samples CPU/memory over the emission window
@@ -73,3 +87,94 @@ scraped every 15-30s), so CPU/memory figures become noisy.
 `rate x duration` is used instead, a warning is logged, and the rung is marked
 `sentEstimated` in the artifact (`(sent estimated)` in the table): treat its loss
 figure as overstated.
+
+## Regression gating
+
+`regression/` turns the measurements into a pass/fail gate against
+`test/benchmark/baseline/viaq-v1.json`, a committed artifact reviewed like code.
+Each run measures:
+
+1. **Fixed rung**: one loader at `BENCHMARK_REGRESSION_RATE`, repeated
+   `BENCHMARK_REGRESSION_REPS` times on a fresh deploy each time; the medians of
+   `meanCores`, `meanBytes` and `timeToConsumeMs` describe per-event cost.
+2. **Horizontal sweep**: the ceiling divided across each loader count, with a
+   Theil–Sen line (median of pairwise slopes; residual spread measured around
+   that line) fitted per metric (`cpuMean`, `memMean`, `timeToConsumeMs`)
+   against loader count. These lines describe per-source cost and stability.
+
+### Gate mode (default)
+
+    export KUBECONFIG=/path/to/kubeconfig
+    make test-benchmark-regression
+
+The baseline must exist; if it does not, the suite fails and names the
+regenerate command. The run measures exactly what the baseline measured: its
+fixed rate, ceiling, loader counts, seed and run duration. A `BENCHMARK_*`
+setting that disagrees with the baseline is ignored, and the suite logs a
+warning saying so. The run fails when:
+
+- the median fixed-rung `meanCores` or `meanBytes` exceeds the baseline by more
+  than `BENCHMARK_REGRESSION_TOLERANCE` (improvements never fail);
+- a curve's slope exceeds `slope_base + |slope_base| x BENCHMARK_REGRESSION_SLOPE_TOLERANCE`
+  (that is, `slope_base x (1 + tol)` for the usual positive slope);
+- a curve's residual variance exceeds the baseline's times
+  `BENCHMARK_REGRESSION_VAR_TOLERANCE`;
+- any rung, fixed or horizontal, loses a record (zero loss is required);
+- a curve cannot be fitted, or a rung has no resource samples.
+
+Intercept shifts beyond `|intercept_base| x BENCHMARK_REGRESSION_SLOPE_TOLERANCE`
+produce a warning, not a failure. A shift can come from environmental drift (a
+different node, cluster load) as easily as from a code change, and the
+fixed-rung check is the authority on per-event cost. The failure message lists
+each metric's baseline and current value (medians, slopes, intercepts, residual
+variance), headed by the baseline's commit and node for triage. The plots
+overlay the baseline line (dashed) on this run's points and fitted line.
+
+Because the gate requires zero loss at the ceiling, generate the baseline at a
+ceiling with headroom. The singlecontainer ceiling can carry loss up to
+`BENCHMARK_MAX_LOSS_RATIO`, so if the sweep loses records there, regenerate
+with a lower `BENCHMARK_CEILING`.
+
+### Regenerate mode
+
+    BENCHMARK_REGENERATE_BASELINE=true make test-benchmark-regression
+
+This mode runs the same measurements at the default loader counts
+(`10,20,...,80`; `BENCHMARK_LOADERS` is ignored), makes no comparisons, and
+writes `test/benchmark/baseline/viaq-v1.json` along with plots without an
+overlay. The sweep ceiling is taken from `BENCHMARK_CEILING` when set,
+otherwise from `$ARTIFACT_DIR/benchmark/singlecontainer-results.json` (run
+`make test-benchmark` first). The value is stored in the baseline, so later
+gates reuse it. A run with any loss or an unfittable curve fails **without**
+writing the baseline.
+
+Both modes also write this run's baseline-shaped result to
+`$ARTIFACT_DIR/benchmark/regression-candidate-baseline.json`, which you can
+inspect, or promote by copying after an intended change.
+
+### Reviewing baseline changes
+
+A baseline only changes through a regenerate run followed by a commit, which
+makes it the human checkpoint against moving the goalposts. When reviewing the
+diff of `baseline/viaq-v1.json`:
+
+- check the provenance (`producedByCommit`, `node`, `clusterVersion`). A
+  `-dirty` commit suffix means the tree had uncommitted changes;
+- compare `fixedRung` medians and each curve's `slope`/`residualStd` with the
+  previous values; the justification for any increase belongs in the PR;
+- confirm `ceiling`, `loaderCounts`, `seed` and `runDuration` are unchanged
+  unless the change is deliberate (they define what later gates measure);
+- attach the regenerate run's PNGs to the PR.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BENCHMARK_REGRESSION_RATE` | `1000` | fixed-rung rate (lps); regenerate only |
+| `BENCHMARK_REGRESSION_REPS` | `3` | fixed-rung repetitions, median taken |
+| `BENCHMARK_REGRESSION_TOLERANCE` | `0.15` | fixed-rung cpu/mem tolerance (fraction, >= 0) |
+| `BENCHMARK_REGRESSION_SLOPE_TOLERANCE` | `0.25` | curve slope tolerance (fraction, >= 0); also the intercept-warning threshold |
+| `BENCHMARK_REGRESSION_VAR_TOLERANCE` | `3` | residual-variance ratio limit (>= 1) |
+| `BENCHMARK_REGENERATE_BASELINE` | unset | `true` rewrites the baseline instead of gating |
+
+`BENCHMARK_RUN_DURATION`, `BENCHMARK_SETTLE_DURATION`,
+`BENCHMARK_SAMPLE_INTERVAL` and `BENCHMARK_SEED` apply as in the other suites.
+In gate mode, the baseline's run duration and seed take precedence.

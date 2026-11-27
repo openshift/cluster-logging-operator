@@ -149,3 +149,103 @@ var _ = Describe("LoadConfig", func() {
 		Entry("negative ceiling", "BENCHMARK_CEILING", "-100"),
 	)
 })
+
+var regressionEnvVars = []string{
+	"BENCHMARK_REGRESSION_RATE",
+	"BENCHMARK_REGRESSION_REPS",
+	"BENCHMARK_REGRESSION_TOLERANCE",
+	"BENCHMARK_REGRESSION_SLOPE_TOLERANCE",
+	"BENCHMARK_REGRESSION_VAR_TOLERANCE",
+	"BENCHMARK_REGENERATE_BASELINE",
+}
+
+var _ = Describe("LoadConfig regression settings", func() {
+	BeforeEach(func() {
+		clearBenchmarkEnv()
+		for _, name := range regressionEnvVars {
+			setEnv(name, "")
+			Expect(os.Unsetenv(name)).To(Succeed(), "unsetting %s", name)
+		}
+	})
+
+	It("returns defaults when nothing is set", func() {
+		cfg, err := LoadConfig()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cfg.RegressionRate).To(Equal(1000))
+		Expect(cfg.RegressionReps).To(Equal(3))
+		Expect(cfg.RegressionTolerance).To(Equal(0.15))
+		Expect(cfg.RegressionSlopeTolerance).To(Equal(0.25))
+		Expect(cfg.RegressionVarTolerance).To(Equal(3.0))
+		Expect(cfg.RegenerateBaseline).To(BeFalse())
+		Expect(cfg.Loaders).To(Equal(DefaultLoaders))
+	})
+
+	It("does not alias DefaultLoaders", func() {
+		cfg, err := LoadConfig()
+		Expect(err).ToNot(HaveOccurred())
+		cfg.Loaders[0] = 999
+		Expect(DefaultLoaders[0]).To(Equal(10))
+	})
+
+	It("honors overrides from the environment", func() {
+		setEnv("BENCHMARK_REGRESSION_RATE", "2000")
+		setEnv("BENCHMARK_REGRESSION_REPS", "5")
+		setEnv("BENCHMARK_REGRESSION_TOLERANCE", "0.1")
+		setEnv("BENCHMARK_REGRESSION_SLOPE_TOLERANCE", "0.5")
+		setEnv("BENCHMARK_REGRESSION_VAR_TOLERANCE", "4")
+		setEnv("BENCHMARK_REGENERATE_BASELINE", "true")
+		cfg, err := LoadConfig()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cfg.RegressionRate).To(Equal(2000))
+		Expect(cfg.RegressionReps).To(Equal(5))
+		Expect(cfg.RegressionTolerance).To(Equal(0.1))
+		Expect(cfg.RegressionSlopeTolerance).To(Equal(0.5))
+		Expect(cfg.RegressionVarTolerance).To(Equal(4.0))
+		Expect(cfg.RegenerateBaseline).To(BeTrue())
+	})
+
+	DescribeTable("BENCHMARK_REGENERATE_BASELINE is only true for the literal \"true\"",
+		func(value string) {
+			setEnv("BENCHMARK_REGENERATE_BASELINE", value)
+			cfg, err := LoadConfig()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cfg.RegenerateBaseline).To(BeFalse())
+		},
+		Entry("1", "1"),
+		Entry("TRUE", "TRUE"),
+		Entry("empty", ""),
+	)
+
+	It("accepts boundary values", func() {
+		setEnv("BENCHMARK_REGRESSION_RATE", "1")
+		setEnv("BENCHMARK_REGRESSION_REPS", "1")
+		setEnv("BENCHMARK_REGRESSION_TOLERANCE", "0")
+		setEnv("BENCHMARK_REGRESSION_SLOPE_TOLERANCE", "0")
+		setEnv("BENCHMARK_REGRESSION_VAR_TOLERANCE", "1")
+		_, err := LoadConfig()
+		Expect(err).ToNot(HaveOccurred())
+	})
+
+	DescribeTable("rejects invalid values and names the offending variable",
+		func(envVar, value string) {
+			setEnv(envVar, value)
+			_, err := LoadConfig()
+			Expect(err).To(HaveOccurred(), "LoadConfig() with %s=%q: want error", envVar, value)
+			Expect(err.Error()).To(ContainSubstring(envVar))
+		},
+		Entry("rate not a number", "BENCHMARK_REGRESSION_RATE", "fast"),
+		Entry("zero rate", "BENCHMARK_REGRESSION_RATE", "0"),
+		Entry("negative rate", "BENCHMARK_REGRESSION_RATE", "-1"),
+		Entry("reps not a number", "BENCHMARK_REGRESSION_REPS", "few"),
+		Entry("zero reps", "BENCHMARK_REGRESSION_REPS", "0"),
+		Entry("negative reps", "BENCHMARK_REGRESSION_REPS", "-3"),
+		Entry("tolerance not a number", "BENCHMARK_REGRESSION_TOLERANCE", "tight"),
+		Entry("negative tolerance", "BENCHMARK_REGRESSION_TOLERANCE", "-0.1"),
+		Entry("NaN tolerance", "BENCHMARK_REGRESSION_TOLERANCE", "NaN"),
+		Entry("negative slope tolerance", "BENCHMARK_REGRESSION_SLOPE_TOLERANCE", "-0.25"),
+		Entry("infinite slope tolerance", "BENCHMARK_REGRESSION_SLOPE_TOLERANCE", "+Inf"),
+		Entry("var tolerance not a number", "BENCHMARK_REGRESSION_VAR_TOLERANCE", "x"),
+		Entry("zero var tolerance", "BENCHMARK_REGRESSION_VAR_TOLERANCE", "0"),
+		Entry("var tolerance under 1", "BENCHMARK_REGRESSION_VAR_TOLERANCE", "0.5"),
+	)
+})

@@ -36,6 +36,12 @@ type RungResult struct {
 	Throughput    float64       `json:"throughput"`
 	LossRatio     float64       `json:"lossRatio"`
 	Resources     ResourceStats `json:"resources"`
+	// TimeToConsumeMs is the wall-clock from loader release until the
+	// receiver's unique-sequence count reached Sent; TimeToConsumeUnreached
+	// (-1) when it never did within the drain timeout.
+	TimeToConsumeMs int64 `json:"timeToConsumeMs"`
+	// Node is the node the collector pod ran on, when known.
+	Node string `json:"node,omitempty"`
 }
 
 // SuiteResult is the artifact written by a benchmark suite.
@@ -126,11 +132,19 @@ func FormatRung(r RungResult) string {
 	if r.SentEstimated {
 		est = " (ESTIMATED)"
 	}
-	return fmt.Sprintf("rung loaders=%d rate=%d sent=%d%s received=%d loss=%.4f cpu(mean/peak)=%.3f/%.3f mem(mean/peak MiB)=%.1f/%.1f samples=%d source=%s",
+	return fmt.Sprintf("rung loaders=%d rate=%d sent=%d%s received=%d loss=%.4f cpu(mean/peak)=%.3f/%.3f mem(mean/peak MiB)=%.1f/%.1f samples=%d source=%s consume=%s",
 		r.Loaders, r.Rate, r.Sent, est, r.Received, r.LossRatio,
 		r.Resources.MeanCores, r.Resources.PeakCores,
 		r.Resources.MeanBytes/(1<<20), r.Resources.PeakBytes/(1<<20),
-		r.Resources.Samples, r.Resources.Source)
+		r.Resources.Samples, r.Resources.Source, formatConsume(r.TimeToConsumeMs))
+}
+
+// formatConsume renders a TimeToConsumeMs value in seconds, or "unreached".
+func formatConsume(ms int64) string {
+	if ms < 0 {
+		return "unreached"
+	}
+	return fmt.Sprintf("%.1fs", float64(ms)/1000)
 }
 
 // Summary renders the rungs as a fixed-width table. The row matching the
@@ -138,7 +152,7 @@ func FormatRung(r RungResult) string {
 func (r SuiteResult) Summary() string {
 	var sb strings.Builder
 	tw := tabwriter.NewWriter(&sb, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "Loaders\tRate\tSent\tReceived\tThroughput\tLoss%\tCPU mean\tCPU peak\tMem mean (MiB)\tMem peak (MiB)")
+	fmt.Fprintln(tw, "Loaders\tRate\tSent\tReceived\tThroughput\tLoss%\tCPU mean\tCPU peak\tMem mean (MiB)\tMem peak (MiB)\tConsume")
 	for _, rung := range r.Rungs {
 		var markers []string
 		if rung.Rate == r.Ceiling {
@@ -148,12 +162,12 @@ func (r SuiteResult) Summary() string {
 			markers = append(markers, "(sent estimated)")
 		}
 		marker := strings.Join(markers, " ")
-		fmt.Fprintf(tw, "%d\t%d\t%d\t%d\t%.1f\t%.2f\t%.3f\t%.3f\t%.1f\t%.1f\t%s\n",
+		fmt.Fprintf(tw, "%d\t%d\t%d\t%d\t%.1f\t%.2f\t%.3f\t%.3f\t%.1f\t%.1f\t%s\t%s\n",
 			rung.Loaders, rung.Rate, rung.Sent, rung.Received, rung.Throughput,
 			rung.LossRatio*100,
 			rung.Resources.MeanCores, rung.Resources.PeakCores,
 			rung.Resources.MeanBytes/(1<<20), rung.Resources.PeakBytes/(1<<20),
-			marker)
+			formatConsume(rung.TimeToConsumeMs), marker)
 	}
 	// Flush errors cannot occur: the writer targets an in-memory builder.
 	_ = tw.Flush()

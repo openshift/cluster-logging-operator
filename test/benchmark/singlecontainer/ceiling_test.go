@@ -90,6 +90,7 @@ func runRung(idx, rate int, cfg support.Config, corpus []string) rungOutcome {
 		"collector metrics never became available; the loader was not started")
 
 	Expect(support.ReleaseLoaders(fw, loader)).To(Succeed())
+	released := time.Now()
 	sampler := support.NewSampler(cfg.SampleInterval, af.Fetch).WithSource(af.Source)
 	sampler.Start()
 
@@ -109,6 +110,10 @@ func runRung(idx, rate int, cfg support.Config, corpus []string) rungOutcome {
 		}
 		return support.ParseCount(out)
 	}
+	timeToConsume, consumeErr := support.WaitForConsumed(countFn, sent, released, fw.GetMaxReadDuration())
+	if consumeErr != nil {
+		fmt.Fprintf(GinkgoWriter, "WARNING: receiver never reached the sent count (%v); timeToConsumeMs recorded as unreached\n", consumeErr)
+	}
 	received, err := support.WaitForDrain(countFn, cfg.SettleDuration, fw.GetMaxReadDuration())
 	Expect(err).ToNot(HaveOccurred())
 
@@ -121,6 +126,9 @@ func runRung(idx, rate int, cfg support.Config, corpus []string) rungOutcome {
 		Throughput:    float64(received) / cfg.RunDuration.Seconds(),
 		LossRatio:     support.ComputeLossRatio(sent, received),
 		Resources:     stats,
+
+		TimeToConsumeMs: timeToConsume,
+		Node:            fw.Pod.Spec.NodeName,
 	}}
 	if idx == 0 {
 		levelsOut, err := fw.RunCommand(string(obs.OutputTypeHTTP), "bash", "-c",

@@ -1,0 +1,329 @@
+package regression
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
+	"github.com/openshift/cluster-logging-operator/internal/constants"
+	"github.com/openshift/cluster-logging-operator/test/benchmark/support"
+)
+
+const (
+	suiteName = "regression"
+
+	// metricsWaitTimeout bounds the wait for the first collector metrics
+	// sample after deploy; fresh pods typically need 30-60s.
+	metricsWaitTimeout = 3 * time.Minute
+
+	regenerateHint = "BENCHMARK_REGENERATE_BASELINE=true make test-benchmark-regression"
+)
+
+// plan is what one regression run measures: the fixed rung repeated reps
+// times, then the horizontal sweep dividing ceiling across each loader count.
+type plan struct {
+	rate        int
+	reps        int
+	ceiling     int
+	loaders     []int
+	seed        int64
+	runDuration time.Duration
+}
+
+var _ = Describe("[benchmark] viaq v1 regression gate", Label("benchmark"), func() {
+	var cfg support.Config
+
+	BeforeEach(func() {
+		var err error
+		cfg, err = support.LoadConfig()
+		if err != nil {
+			Fail(fmt.Sprintf("invalid benchmark configuration: %v", err))
+		}
+		if !cfg.RunBenchmark {
+			Skip("set RUN_BENCHMARK_TESTS=true")
+		}
+	})
+
+	It("regenerates the baseline artifact", func() {
+		if !cfg.RegenerateBaseline {
+			Skip("set BENCHMARK_REGENERATE_BASELINE=true to regenerate the baseline")
+		}
+		// Ceiling precedence: BENCHMARK_CEILING, then the singlecontainer
+		// artifact (same resolution as the horizontal suite).
+		ceiling, err := support.ResolveCeiling(cfg.Ceiling,
+			filepath.Join(cfg.ArtifactDir, "benchmark", "singlecontainer-results.json"))
+		if err != nil {
+			Fail(fmt.Sprintf("cannot resolve the sweep ceiling (run the singlecontainer suite or set BENCHMARK_CEILING): %v", err))
+		}
+		if _, set := os.LookupEnv("BENCHMARK_LOADERS"); set && !slices.Equal(cfg.Loaders, support.DefaultLoaders) {
+			fmt.Fprintf(GinkgoWriter, "WARNING: BENCHMARK_LOADERS=%v ignored: the baseline is always generated at %v\n",
+				cfg.Loaders, support.DefaultLoaders)
+		}
+
+		got, failures := measure(cfg, plan{
+			rate:        cfg.RegressionRate,
+			reps:        cfg.RegressionReps,
+			ceiling:     ceiling,
+			loaders:     support.DefaultLoaders,
+			seed:        cfg.Seed,
+			runDuration: cfg.RunDuration,
+		})
+		plotCurves(cfg.ArtifactDir, got, nil)
+		writeCandidate(cfg.ArtifactDir, got)
+
+		// A baseline that encodes loss or an unfittable curve would make every
+		// later gate meaningless, so it is never written.
+		if got.FixedRung.LossRatio > 0 {
+			failures = append(failures, fmt.Sprintf("fixed rung at %d lps lost %.4f%% (worst repetition); zero loss is required",
+				got.FixedRung.Rate, got.FixedRung.LossRatio*100))
+		}
+		failures = append(failures, support.HorizontalLossFailures(got.Horizontal)...)
+		Expect(failures).To(BeEmpty(), "baseline NOT written to %s:\n%s", support.BaselinePath(), strings.Join(failures, "\n"))
+
+		Expect(got.Write(support.BaselinePath())).To(Succeed())
+		fmt.Fprintf(GinkgoWriter, "baseline written: %s (review and commit the diff)\n", support.BaselinePath())
+	})
+
+	It("gates against the committed baseline", func() {
+		if cfg.RegenerateBaseline {
+			Skip("BENCHMARK_REGENERATE_BASELINE=true: regenerating, not gating")
+		}
+		path := support.BaselinePath()
+		base, err := support.LoadBaseline(path)
+		if err != nil {
+			Fail(fmt.Sprintf("no usable regression baseline at %s; generate one with `%s` and commit it: %v", path, regenerateHint, err))
+		}
+		if base.Ceiling <= 0 || len(base.LoaderCounts) == 0 || base.FixedRung.Rate <= 0 {
+			Fail(fmt.Sprintf("baseline %s is incomplete (ceiling=%d loaderCounts=%v fixedRung.rate=%d); regenerate it with `%s`",
+				path, base.Ceiling, base.LoaderCounts, base.FixedRung.Rate, regenerateHint))
+		}
+
+		p := gatePlan(cfg, base)
+		got, failures := measure(cfg, p)
+		plotCurves(cfg.ArtifactDir, got, base.Curves)
+		writeCandidate(cfg.ArtifactDir, got)
+
+		cmpFailures, warnings := support.CompareBaselines(base, got,
+			cfg.RegressionTolerance, cfg.RegressionSlopeTolerance, cfg.RegressionVarTolerance)
+		failures = append(failures, cmpFailures...)
+
+		report := support.ComparisonReport(base, got)
+		fmt.Fprintf(GinkgoWriter, "%s\n", report)
+		for _, w := range warnings {
+			fmt.Fprintf(GinkgoWriter, "WARNING: %s\n", w)
+		}
+		Expect(failures).To(BeEmpty(),
+			"regression gate failed against baseline %s (commit %s, node %s):\n%s\n\n%s",
+			path, base.ProducedByCommit, base.Node, strings.Join(failures, "\n"), report)
+	})
+})
+
+// gatePlan measures exactly what the baseline measured: its fixed rate,
+// ceiling, loader counts, seed and run duration. Env settings that disagree
+// are ignored with a warning. Repetitions come from BENCHMARK_REGRESSION_REPS.
+func gatePlan(cfg support.Config, base support.Baseline) plan {
+	warn := func(format string, args ...any) {
+		fmt.Fprintf(GinkgoWriter, "WARNING: "+format+"\n", args...)
+	}
+	if cfg.RegressionRate != base.FixedRung.Rate {
+		warn("BENCHMARK_REGRESSION_RATE=%d ignored: gating at the baseline's fixed rate %d", cfg.RegressionRate, base.FixedRung.Rate)
+	}
+	if cfg.Ceiling > 0 && cfg.Ceiling != base.Ceiling {
+		warn("BENCHMARK_CEILING=%d ignored: gating at the baseline's ceiling %d", cfg.Ceiling, base.Ceiling)
+	}
+	if !slices.Equal(cfg.Loaders, base.LoaderCounts) {
+		warn("BENCHMARK_LOADERS=%v ignored: gating at the baseline's loader counts %v", cfg.Loaders, base.LoaderCounts)
+	}
+	if cfg.Seed != base.Seed {
+		warn("BENCHMARK_SEED=%d ignored: gating with the baseline's seed %d", cfg.Seed, base.Seed)
+	}
+	runDuration := cfg.RunDuration
+	if d, err := time.ParseDuration(base.RunDuration); err != nil || d <= 0 {
+		warn("baseline runDuration %q unusable; using BENCHMARK_RUN_DURATION=%s", base.RunDuration, cfg.RunDuration)
+	} else {
+		if d != cfg.RunDuration {
+			warn("BENCHMARK_RUN_DURATION=%s ignored: gating with the baseline's run duration %s", cfg.RunDuration, d)
+		}
+		runDuration = d
+	}
+	return plan{
+		rate:        base.FixedRung.Rate,
+		reps:        cfg.RegressionReps,
+		ceiling:     base.Ceiling,
+		loaders:     base.LoaderCounts,
+		seed:        base.Seed,
+		runDuration: runDuration,
+	}
+}
+
+// measure runs the plan and reduces it to a Baseline-shaped result. Every rung
+// is persisted to <artifact dir>/benchmark/regression-results.json as it
+// completes. Measurement problems that do not abort the run (no resource
+// samples, unfittable curves) are returned as failures.
+func measure(cfg support.Config, p plan) (support.Baseline, []string) {
+	corpus := support.GenerateCorpus(p.seed, cfg.CorpusSize)
+	clusterVersion := support.ClusterVersion()
+	result := support.SuiteResult{
+		Suite:          suiteName,
+		Timestamp:      time.Now(),
+		Seed:           p.seed,
+		ClusterVersion: clusterVersion,
+		Ceiling:        p.ceiling,
+	}
+	var failures []string
+	nodes := map[string]bool{}
+	record := func(r support.RungResult) {
+		fmt.Fprintln(GinkgoWriter, support.FormatRung(r))
+		result.Rungs = append(result.Rungs, r)
+		path, err := result.Write(cfg.ArtifactDir)
+		Expect(err).ToNot(HaveOccurred())
+		fmt.Fprintf(GinkgoWriter, "artifact: %s\n", path)
+		if r.Node != "" {
+			nodes[r.Node] = true
+		}
+		if r.Resources.Samples == 0 {
+			failures = append(failures, fmt.Sprintf("no resource samples collected with %d loaders at %d lps (source=%s); check metrics access",
+				r.Loaders, r.Rate, r.Resources.Source))
+		}
+	}
+
+	reps := make([]support.RungResult, 0, p.reps)
+	for i := 0; i < p.reps; i++ {
+		fmt.Fprintf(GinkgoWriter, "fixed rung %d/%d at %d lps\n", i+1, p.reps, p.rate)
+		r := runRung(1, p.rate, p.runDuration, cfg, corpus)
+		record(r)
+		reps = append(reps, r)
+	}
+	horizontal := make([]support.RungResult, 0, len(p.loaders))
+	for _, n := range p.loaders {
+		fmt.Fprintf(GinkgoWriter, "horizontal sweep: %d loaders sharing %d lps\n", n, p.ceiling)
+		r := runRung(n, p.ceiling, p.runDuration, cfg, corpus)
+		record(r)
+		horizontal = append(horizontal, r)
+	}
+	fmt.Fprintf(GinkgoWriter, "%s\n", result.Summary())
+
+	fits, fitErrs := support.FitCurves(horizontal)
+	for _, m := range support.CurveMetrics {
+		if err, ok := fitErrs[m]; ok {
+			failures = append(failures, fmt.Sprintf("cannot fit %s vs loaders: %v", m, err))
+		}
+	}
+
+	nodeList := make([]string, 0, len(nodes))
+	for n := range nodes {
+		nodeList = append(nodeList, n)
+	}
+	sort.Strings(nodeList)
+
+	return support.Baseline{
+		GeneratedAt:      time.Now().UTC(),
+		Node:             strings.Join(nodeList, ","),
+		ClusterVersion:   clusterVersion,
+		ProducedByCommit: support.CurrentCommit(),
+		Seed:             p.seed,
+		RunDuration:      p.runDuration.String(),
+		Ceiling:          p.ceiling,
+		LoaderCounts:     append([]int(nil), p.loaders...),
+		FixedRung:        support.MedianFixedRung(p.rate, reps),
+		Curves:           fits,
+		Horizontal:       horizontal,
+	}, failures
+}
+
+// writeCandidate stores this run's baseline-shaped result in the artifact dir
+// so a reviewer can inspect it, or promote it after an intended change.
+func writeCandidate(artifactDir string, b support.Baseline) {
+	path := filepath.Join(artifactDir, "benchmark", suiteName+"-candidate-baseline.json")
+	if err := b.Write(path); err != nil {
+		fmt.Fprintf(GinkgoWriter, "WARNING: writing candidate baseline: %v\n", err)
+		return
+	}
+	fmt.Fprintf(GinkgoWriter, "candidate baseline: %s\n", path)
+}
+
+// plotCurves writes one PNG per fitted metric, overlaying the baseline's line
+// when base is non-nil. Plotting never fails the run.
+func plotCurves(artifactDir string, got support.Baseline, base map[string]support.Fit) {
+	paths, errs := support.PlotCurves(artifactDir, suiteName, got.Horizontal, got.Curves, base)
+	for _, err := range errs {
+		fmt.Fprintf(GinkgoWriter, "WARNING: %v\n", err)
+	}
+	for _, p := range paths {
+		fmt.Fprintf(GinkgoWriter, "plot: %s\n", p)
+	}
+}
+
+// runRung deploys a fresh framework with n loaders that together emit total
+// records per second, waits until collector metrics are available, releases
+// the loaders (sampling resources over exactly the emission window), measures
+// the time until the receiver has consumed every sent record, waits for the
+// receiver count to settle and tears down.
+func runRung(n, total int, runDuration time.Duration, cfg support.Config, corpus []string) support.RungResult {
+	rates := support.DivideRate(total, n)
+	specs := make([]support.LoaderSpec, n)
+	for i := range specs {
+		specs[i] = support.LoaderSpec{Name: fmt.Sprintf("loader-%d", i), RatePerSecond: rates[i], Duration: runDuration}
+	}
+	fw, err := support.DeployBenchmarkFramework(corpus, specs...)
+	Expect(err).ToNot(HaveOccurred())
+	defer fw.Cleanup()
+
+	af := support.NewAutoFetcher(fw.Namespace, fw.Pod.Name, constants.CollectorName)
+	Expect(support.WaitForMetrics(af.Fetch, metricsWaitTimeout)).To(Succeed(),
+		"collector metrics never became available; loaders were not started")
+
+	Expect(support.ReleaseLoaders(fw, specs...)).To(Succeed())
+	released := time.Now()
+	sampler := support.NewSampler(cfg.SampleInterval, af.Fetch).WithSource(af.Source)
+	sampler.Start()
+
+	time.Sleep(runDuration) // emission window
+
+	sent, anyEstimated := 0, false
+	for _, spec := range specs {
+		c, estimated, sentErr := support.SentCount(fw, spec)
+		if sentErr != nil {
+			fmt.Fprintf(GinkgoWriter, "WARNING: %s sent count unreadable (%v); using rate x duration = %d, which overstates sent: loss for this rung is likely overstated\n",
+				spec.Name, sentErr, c)
+		}
+		sent += c
+		anyEstimated = anyEstimated || estimated
+	}
+	stats := sampler.Stop() // end of emission: sampling window == load window
+
+	countFn := func() (int, error) {
+		out, err := fw.RunCommand(string(obs.OutputTypeHTTP), "bash", "-c", support.CountCommand("/tmp/app-logs"))
+		if err != nil {
+			return 0, err
+		}
+		return support.ParseCount(out)
+	}
+	timeToConsume, consumeErr := support.WaitForConsumed(countFn, sent, released, fw.GetMaxReadDuration())
+	if consumeErr != nil {
+		fmt.Fprintf(GinkgoWriter, "WARNING: receiver never reached the sent count (%v); timeToConsumeMs recorded as unreached\n", consumeErr)
+	}
+	received, err := support.WaitForDrain(countFn, cfg.SettleDuration, fw.GetMaxReadDuration())
+	Expect(err).ToNot(HaveOccurred())
+
+	return support.RungResult{
+		Loaders:         n,
+		Rate:            total,
+		Sent:            sent,
+		SentEstimated:   anyEstimated,
+		Received:        received,
+		Throughput:      float64(received) / runDuration.Seconds(),
+		LossRatio:       support.ComputeLossRatio(sent, received),
+		Resources:       stats,
+		TimeToConsumeMs: timeToConsume,
+		Node:            fw.Pod.Spec.NodeName,
+	}
+}

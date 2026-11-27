@@ -71,6 +71,7 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 		}
 
 		fmt.Fprintf(GinkgoWriter, "%s\n", result.Summary())
+		plotCurves(cfg.ArtifactDir, result.Rungs)
 		Expect(failures).To(BeEmpty(), "horizontal rung failures:\n%s", strings.Join(failures, "\n"))
 	})
 })
@@ -94,6 +95,7 @@ func runRung(n, total int, cfg support.Config, corpus []string) support.RungResu
 		"collector metrics never became available; loaders were not started")
 
 	Expect(support.ReleaseLoaders(fw, specs...)).To(Succeed())
+	released := time.Now()
 	sampler := support.NewSampler(cfg.SampleInterval, af.Fetch).WithSource(af.Source)
 	sampler.Start()
 
@@ -118,6 +120,10 @@ func runRung(n, total int, cfg support.Config, corpus []string) support.RungResu
 		}
 		return support.ParseCount(out)
 	}
+	timeToConsume, consumeErr := support.WaitForConsumed(countFn, sent, released, fw.GetMaxReadDuration())
+	if consumeErr != nil {
+		fmt.Fprintf(GinkgoWriter, "WARNING: receiver never reached the sent count (%v); timeToConsumeMs recorded as unreached\n", consumeErr)
+	}
 	received, err := support.WaitForDrain(countFn, cfg.SettleDuration, fw.GetMaxReadDuration())
 	Expect(err).ToNot(HaveOccurred())
 
@@ -130,5 +136,24 @@ func runRung(n, total int, cfg support.Config, corpus []string) support.RungResu
 		Throughput:    float64(received) / cfg.RunDuration.Seconds(),
 		LossRatio:     support.ComputeLossRatio(sent, received),
 		Resources:     stats,
+
+		TimeToConsumeMs: timeToConsume,
+		Node:            fw.Pod.Spec.NodeName,
+	}
+}
+
+// plotCurves fits each metric against loader count and writes the plots.
+// Plotting is a reporting aid: problems are logged, never failed.
+func plotCurves(artifactDir string, rungs []support.RungResult) {
+	fits, fitErrs := support.FitCurves(rungs)
+	for metric, err := range fitErrs {
+		fmt.Fprintf(GinkgoWriter, "WARNING: no %s curve: %v\n", metric, err)
+	}
+	paths, plotErrs := support.PlotCurves(artifactDir, "horizontal", rungs, fits, nil)
+	for _, err := range plotErrs {
+		fmt.Fprintf(GinkgoWriter, "WARNING: %v\n", err)
+	}
+	for _, p := range paths {
+		fmt.Fprintf(GinkgoWriter, "plot: %s\n", p)
 	}
 }

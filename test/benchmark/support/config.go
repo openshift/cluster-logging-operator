@@ -2,6 +2,7 @@ package support
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -36,7 +37,27 @@ type Config struct {
 	Seed int64
 	// CorpusSize is the number of payload lines in the generated corpus.
 	CorpusSize int
+
+	// RegressionRate is the fixed-load rung rate (lps) of the regression suite.
+	RegressionRate int
+	// RegressionReps is how many times the fixed rung is repeated; the median
+	// is taken.
+	RegressionReps int
+	// RegressionTolerance is the fixed-rung cpu/mem tolerance (fraction).
+	RegressionTolerance float64
+	// RegressionSlopeTolerance is the curve slope tolerance (fraction).
+	RegressionSlopeTolerance float64
+	// RegressionVarTolerance is the residual-variance ratio limit (>= 1).
+	RegressionVarTolerance float64
+	// RegenerateBaseline is true only when BENCHMARK_REGENERATE_BASELINE is
+	// exactly "true": the regression suite rewrites the baseline artifact
+	// instead of gating against it.
+	RegenerateBaseline bool
 }
+
+// DefaultLoaders are the default horizontal loader counts; the regression
+// baseline is always generated at these counts.
+var DefaultLoaders = []int{10, 20, 30, 40, 50, 60, 70, 80}
 
 // LoadConfig reads the benchmark configuration from the environment.
 // Invalid values produce an error naming the offending variable. Values that
@@ -50,10 +71,17 @@ func LoadConfig() (Config, error) {
 		SettleDuration: 15 * time.Second,
 		SampleInterval: 5 * time.Second,
 		MaxLossRatio:   0.01,
-		Loaders:        []int{10, 20, 30, 40, 50, 60, 70, 80},
+		Loaders:        append([]int(nil), DefaultLoaders...),
 		Seed:           1,
 		CorpusSize:     2000,
 		ArtifactDir:    defaultArtifactDir(),
+
+		RegressionRate:           1000,
+		RegressionReps:           3,
+		RegressionTolerance:      0.15,
+		RegressionSlopeTolerance: 0.25,
+		RegressionVarTolerance:   3,
+		RegenerateBaseline:       os.Getenv("BENCHMARK_REGENERATE_BASELINE") == "true",
 	}
 
 	var err error
@@ -106,17 +134,56 @@ func LoadConfig() (Config, error) {
 	if v, ok := os.LookupEnv("ARTIFACT_DIR"); ok {
 		cfg.ArtifactDir = v
 	}
+	if v, ok := os.LookupEnv("BENCHMARK_REGRESSION_RATE"); ok {
+		if cfg.RegressionRate, err = parsePositiveInt("BENCHMARK_REGRESSION_RATE", v); err != nil {
+			return Config{}, err
+		}
+	}
+	if v, ok := os.LookupEnv("BENCHMARK_REGRESSION_REPS"); ok {
+		if cfg.RegressionReps, err = parsePositiveInt("BENCHMARK_REGRESSION_REPS", v); err != nil {
+			return Config{}, err
+		}
+	}
+	if v, ok := os.LookupEnv("BENCHMARK_REGRESSION_TOLERANCE"); ok {
+		if cfg.RegressionTolerance, err = parseFloatAtLeast("BENCHMARK_REGRESSION_TOLERANCE", v, 0); err != nil {
+			return Config{}, err
+		}
+	}
+	if v, ok := os.LookupEnv("BENCHMARK_REGRESSION_SLOPE_TOLERANCE"); ok {
+		if cfg.RegressionSlopeTolerance, err = parseFloatAtLeast("BENCHMARK_REGRESSION_SLOPE_TOLERANCE", v, 0); err != nil {
+			return Config{}, err
+		}
+	}
+	if v, ok := os.LookupEnv("BENCHMARK_REGRESSION_VAR_TOLERANCE"); ok {
+		// A ratio limit under 1 would fail a run exactly as noisy as the
+		// baseline, so it is rejected.
+		if cfg.RegressionVarTolerance, err = parseFloatAtLeast("BENCHMARK_REGRESSION_VAR_TOLERANCE", v, 1); err != nil {
+			return Config{}, err
+		}
+	}
 
 	return cfg, nil
 }
 
-// defaultArtifactDir anchors <repo-root>/test-output to this source file so the
-// result is the same regardless of the working directory the suite runs from.
-func defaultArtifactDir() string {
+// repoRoot is the repository root, derived from this source file's location so
+// the result is the same regardless of the working directory the suite runs
+// from.
+func repoRoot() string {
 	_, file, _, _ := runtime.Caller(0)
 	// file is <repo>/test/benchmark/support/config.go
-	repoRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(file))))
-	return filepath.Join(repoRoot, "test-output")
+	return filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(file))))
+}
+
+// defaultArtifactDir is <repo-root>/test-output.
+func defaultArtifactDir() string {
+	return filepath.Join(repoRoot(), "test-output")
+}
+
+// BaselinePath is the committed regression baseline,
+// <repo-root>/test/benchmark/baseline/viaq-v1.json, anchored like the default
+// ArtifactDir so every suite resolves the same file.
+func BaselinePath() string {
+	return filepath.Join(repoRoot(), "test", "benchmark", "baseline", "viaq-v1.json")
 }
 
 // minDuration is the smallest accepted duration/interval setting.
@@ -131,6 +198,28 @@ func parseDuration(name, value string) (time.Duration, error) {
 		return 0, fmt.Errorf("%s: must be at least %s, got %q", name, minDuration, value)
 	}
 	return d, nil
+}
+
+func parsePositiveInt(name, value string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil {
+		return 0, fmt.Errorf("%s: invalid integer %q: %w", name, value, err)
+	}
+	if n <= 0 {
+		return 0, fmt.Errorf("%s: must be positive, got %q", name, value)
+	}
+	return n, nil
+}
+
+func parseFloatAtLeast(name, value string, minimum float64) (float64, error) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s: invalid float %q: %w", name, value, err)
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) || f < minimum {
+		return 0, fmt.Errorf("%s: must be a finite number >= %g, got %q", name, minimum, value)
+	}
+	return f, nil
 }
 
 func parseInts(name, value string) ([]int, error) {

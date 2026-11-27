@@ -2,10 +2,11 @@ package support
 
 import (
 	"encoding/json"
-	"reflect"
 	"regexp"
 	"strings"
-	"testing"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
 var (
@@ -33,80 +34,55 @@ func classifyLine(line string) string {
 	}
 }
 
-func TestGenerateCorpusDeterministic(t *testing.T) {
-	first := GenerateCorpus(7, 500)
-	second := GenerateCorpus(7, 500)
-	if !reflect.DeepEqual(first, second) {
-		t.Fatalf("GenerateCorpus(7, 500) produced different slices on repeated calls")
-	}
-	if len(first) != 500 {
-		t.Fatalf("expected 500 lines, got %d", len(first))
-	}
-}
+var _ = Describe("GenerateCorpus", func() {
+	It("is deterministic for a given seed and size", func() {
+		first := GenerateCorpus(7, 500)
+		second := GenerateCorpus(7, 500)
+		Expect(first).To(Equal(second), "GenerateCorpus(7, 500) produced different slices on repeated calls")
+		Expect(first).To(HaveLen(500))
+	})
 
-func TestGenerateCorpusDistribution(t *testing.T) {
-	counts := map[string]int{}
-	for _, line := range GenerateCorpus(1, 1000) {
-		counts[classifyLine(line)]++
-	}
-	want := map[string]int{
-		"klog":      400,
-		"logfmt":    200,
-		"json":      150,
-		"timestamp": 100,
-		"keyword":   100,
-		"plain":     50,
-	}
-	for family, n := range want {
-		if counts[family] != n {
-			t.Errorf("family %s: got %d lines, want %d (all counts: %v)", family, counts[family], n, counts)
+	It("produces the expected family distribution", func() {
+		counts := map[string]int{}
+		for _, line := range GenerateCorpus(1, 1000) {
+			counts[classifyLine(line)]++
 		}
-	}
-	if len(counts) != len(want) {
-		t.Errorf("unexpected families present: %v", counts)
-	}
-}
+		Expect(counts).To(Equal(map[string]int{
+			"klog":      400,
+			"logfmt":    200,
+			"json":      150,
+			"timestamp": 100,
+			"keyword":   100,
+			"plain":     50,
+		}))
+	})
 
-func TestGenerateCorpusFormatCoverage(t *testing.T) {
-	lines := GenerateCorpus(3, 600)
-	seen := map[string]bool{}
-	for i, line := range lines {
-		if n := strings.Count(line, SeqToken); n != 1 {
-			t.Fatalf("line %d: expected exactly one %s, found %d: %q", i, SeqToken, n, line)
+	It("covers every format with a valid anchor and one sequence token per line", func() {
+		lines := GenerateCorpus(3, 600)
+		seen := map[string]bool{}
+		for i, line := range lines {
+			Expect(strings.Count(line, SeqToken)).To(Equal(1), "line %d: expected exactly one %s: %q", i, SeqToken, line)
+			family := classifyLine(line)
+			seen[family] = true
+			switch family {
+			case "klog":
+				Expect(klogLine.MatchString(line)).To(BeTrue(), "line %d: klog anchor missing: %q", i, line)
+			case "logfmt":
+				Expect(line).To(ContainSubstring("level="), "line %d: logfmt level= missing", i)
+			case "json":
+				var m map[string]any
+				Expect(json.Unmarshal([]byte(line), &m)).To(Succeed(), "line %d: json does not unmarshal: %q", i, line)
+				Expect(m).To(HaveKey("level"), "line %d: json missing level key: %q", i, line)
+			case "timestamp":
+				Expect(timestampLine.MatchString(line)).To(BeTrue(), "line %d: timestamp anchor missing: %q", i, line)
+			case "keyword":
+				Expect(keywordLine.MatchString(line)).To(BeTrue(), "line %d: keyword anchor missing: %q", i, line)
+			case "plain":
+				// classifyLine already ruled out every other family.
+			}
 		}
-		family := classifyLine(line)
-		seen[family] = true
-		switch family {
-		case "klog":
-			if !klogLine.MatchString(line) {
-				t.Errorf("line %d: klog anchor missing: %q", i, line)
-			}
-		case "logfmt":
-			if !strings.Contains(line, "level=") {
-				t.Errorf("line %d: logfmt level= missing: %q", i, line)
-			}
-		case "json":
-			var m map[string]any
-			if err := json.Unmarshal([]byte(line), &m); err != nil {
-				t.Errorf("line %d: json does not unmarshal: %v: %q", i, err, line)
-			} else if _, ok := m["level"]; !ok {
-				t.Errorf("line %d: json missing level key: %q", i, line)
-			}
-		case "timestamp":
-			if !timestampLine.MatchString(line) {
-				t.Errorf("line %d: timestamp anchor missing: %q", i, line)
-			}
-		case "keyword":
-			if !keywordLine.MatchString(line) {
-				t.Errorf("line %d: keyword anchor missing: %q", i, line)
-			}
-		case "plain":
-			// classifyLine already ruled out every other family.
+		for _, family := range []string{"klog", "logfmt", "json", "timestamp", "keyword", "plain"} {
+			Expect(seen).To(HaveKeyWithValue(family, true), "family %s never generated", family)
 		}
-	}
-	for _, family := range []string{"klog", "logfmt", "json", "timestamp", "keyword", "plain"} {
-		if !seen[family] {
-			t.Errorf("family %s never generated", family)
-		}
-	}
-}
+	})
+})

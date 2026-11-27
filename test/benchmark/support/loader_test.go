@@ -10,240 +10,211 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"testing"
 	"time"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"github.com/openshift/cluster-logging-operator/internal/runtime"
 	corev1 "k8s.io/api/core/v1"
 )
 
-func TestLoaderScriptWaitsForStartThenEmitsAtRateAndStaysAlive(t *testing.T) {
-	dir := t.TempDir()
-	corpus := filepath.Join(dir, "corpus.log")
-	script := filepath.Join(dir, "run.sh")
-	body := "alpha " + SeqToken + "\nbeta " + SeqToken + "\ngamma " + SeqToken + "\n"
-	if err := os.WriteFile(corpus, []byte(body), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(script, []byte(LoaderScript()), 0755); err != nil {
-		t.Fatal(err)
-	}
-	sentFile := filepath.Join("/tmp", "sent-3")
-	_ = os.Remove(sentFile)
-	_ = os.Remove(StartSignalPath)
-	defer func() { _ = os.Remove(StartSignalPath) }()
+var _ = Describe("LoaderScript", func() {
+	It("waits for start, then emits at rate and stays alive", func() {
+		dir := tempDir()
+		corpus := filepath.Join(dir, "corpus.log")
+		script := filepath.Join(dir, "run.sh")
+		body := "alpha " + SeqToken + "\nbeta " + SeqToken + "\ngamma " + SeqToken + "\n"
+		Expect(os.WriteFile(corpus, []byte(body), 0644)).To(Succeed())
+		Expect(os.WriteFile(script, []byte(LoaderScript()), 0755)).To(Succeed())
+		sentFile := filepath.Join("/tmp", "sent-3")
+		_ = os.Remove(sentFile)
+		_ = os.Remove(StartSignalPath)
+		DeferCleanup(func() { _ = os.Remove(StartSignalPath) })
 
-	cmd := exec.Command("sh", script)
-	cmd.Env = append(os.Environ(), "LINES_PER_SEC=50", "DURATION_SEC=2", "LOADER_ID=3", "CORPUS="+corpus, "TMPDIR="+dir)
-	// own process group so the kill below also reaps the script's sleep child
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	outFile := filepath.Join(dir, "out.log")
-	f, err := os.Create(outFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	cmd.Stdout = f
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	defer func() {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		<-done
-	}()
+		cmd := exec.Command("sh", script)
+		cmd.Env = append(os.Environ(), "LINES_PER_SEC=50", "DURATION_SEC=2", "LOADER_ID=3", "CORPUS="+corpus, "TMPDIR="+dir)
+		// own process group so the kill below also reaps the script's sleep child
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		outFile := filepath.Join(dir, "out.log")
+		f, err := os.Create(outFile)
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(f.Close)
+		cmd.Stdout = f
+		Expect(cmd.Start()).To(Succeed())
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		DeferCleanup(func() {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			<-done
+		})
 
-	// Before the start signal: alive, nothing emitted, no sent file.
-	select {
-	case err := <-done:
-		t.Fatalf("script exited while waiting for the start signal: %v", err)
-	case <-time.After(2500 * time.Millisecond):
-	}
-	if outBytes, _ := os.ReadFile(outFile); len(outBytes) != 0 {
-		t.Fatalf("script emitted %d bytes before %s existed", len(outBytes), StartSignalPath)
-	}
-	if _, err := os.Stat(sentFile); err == nil {
-		t.Fatalf("sent file written before the start signal")
-	}
+		// Before the start signal: alive, nothing emitted, no sent file.
+		select {
+		case err := <-done:
+			Fail("script exited while waiting for the start signal: " + errString(err))
+		case <-time.After(2500 * time.Millisecond):
+		}
+		outBytes, _ := os.ReadFile(outFile)
+		Expect(outBytes).To(BeEmpty(), "script emitted bytes before %s existed", StartSignalPath)
+		_, err = os.Stat(sentFile)
+		Expect(err).To(HaveOccurred(), "sent file written before the start signal")
 
-	if err := os.WriteFile(StartSignalPath, nil, 0644); err != nil {
-		t.Fatal(err)
-	}
-	// Release latency (<=1s) + 2s window + final sleep: allow up to 8s.
-	deadline := time.Now().Add(8 * time.Second)
-	for {
-		if _, err := os.Stat(sentFile); err == nil {
-			break
+		Expect(os.WriteFile(StartSignalPath, nil, 0644)).To(Succeed())
+		// Release latency (<=1s) + 2s window + final sleep: allow up to 8s.
+		deadline := time.Now().Add(8 * time.Second)
+		for {
+			if _, err := os.Stat(sentFile); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				Fail("sent-count file never appeared after the start signal")
+			}
+			time.Sleep(100 * time.Millisecond)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("sent-count file never appeared after the start signal")
+		select {
+		case err := <-done:
+			Fail("script exited after emission window (must idle forever): " + errString(err))
+		case <-time.After(time.Second):
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	select {
-	case err := <-done:
-		t.Fatalf("script exited after emission window (must idle forever): %v", err)
-	case <-time.After(time.Second):
-	}
 
-	outBytes, _ := os.ReadFile(outFile)
-	lines := strings.Split(strings.TrimRight(string(outBytes), "\n"), "\n")
-	if len(lines) < 50 || len(lines) > 150 {
-		t.Fatalf("expected 50..150 lines, got %d", len(lines))
-	}
-	re := regexp.MustCompile(` loader=3 seq=[0-9]+$`)
-	var seqs []int
-	seen := map[int]bool{}
-	for _, l := range lines {
-		if !re.MatchString(l) {
-			t.Fatalf("line does not match: %q", l)
+		outBytes, _ = os.ReadFile(outFile)
+		lines := strings.Split(strings.TrimRight(string(outBytes), "\n"), "\n")
+		Expect(len(lines)).To(BeNumerically(">=", 50))
+		Expect(len(lines)).To(BeNumerically("<=", 150))
+		re := regexp.MustCompile(` loader=3 seq=[0-9]+$`)
+		var seqs []int
+		seen := map[int]bool{}
+		for _, l := range lines {
+			Expect(re.MatchString(l)).To(BeTrue(), "line does not match: %q", l)
+			Expect(l).ToNot(ContainSubstring(SeqToken), "line contains literal token")
+			f := strings.Split(l, "seq=")
+			n, _ := strconv.Atoi(f[1])
+			Expect(seen[n]).To(BeFalse(), "duplicate seq %d", n)
+			seen[n] = true
+			seqs = append(seqs, n)
 		}
-		if strings.Contains(l, SeqToken) {
-			t.Fatalf("line contains literal token: %q", l)
+		sort.Ints(seqs)
+		for i, n := range seqs {
+			Expect(n).To(Equal(i), "seqs not contiguous from 0: index %d has %d", i, n)
 		}
-		f := strings.Split(l, "seq=")
-		n, _ := strconv.Atoi(f[1])
-		if seen[n] {
-			t.Fatalf("duplicate seq %d", n)
-		}
-		seen[n] = true
-		seqs = append(seqs, n)
+		got, err := os.ReadFile(sentFile)
+		Expect(err).ToNot(HaveOccurred(), "sent-count file missing")
+		Expect(strings.TrimSpace(string(got))).To(Equal(strconv.Itoa(len(lines))))
+	})
+})
+
+func errString(err error) string {
+	if err == nil {
+		return "<nil>"
 	}
-	sort.Ints(seqs)
-	for i, n := range seqs {
-		if i != n {
-			t.Fatalf("seqs not contiguous from 0: index %d has %d", i, n)
-		}
-	}
-	got, err := os.ReadFile(sentFile)
-	if err != nil {
-		t.Fatalf("sent-count file missing: %v", err)
-	}
-	if strings.TrimSpace(string(got)) != strconv.Itoa(len(lines)) {
-		t.Fatalf("sent file %q != emitted lines %d", got, len(lines))
-	}
+	return err.Error()
 }
 
-func TestPollSentCount(t *testing.T) {
-	calls := 0
-	read := func() (string, error) {
-		calls++
-		switch calls {
-		case 1:
-			return "", errors.New("No such file or directory")
-		case 2:
-			return "", nil // file created but not yet written
-		default:
-			return "4400\n", nil
-		}
-	}
-	n, err := PollSentCount(read, time.Millisecond, time.Second)
-	if err != nil || n != 4400 || calls != 3 {
-		t.Fatalf("got %d, %v after %d calls; want 4400, nil after 3", n, err, calls)
-	}
-
-	_, err = PollSentCount(func() (string, error) { return "", errors.New("missing") }, time.Millisecond, 20*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "missing") {
-		t.Fatalf("expected timeout error carrying the last read error, got %v", err)
-	}
-}
-
-func TestDivideRate(t *testing.T) {
-	cases := []struct {
-		total, n int
-		want     []int
-	}{
-		{6000, 4, []int{1500, 1500, 1500, 1500}},
-		{6001, 4, []int{1501, 1500, 1500, 1500}},
-		{10, 1, []int{10}},
-	}
-	for _, c := range cases {
-		got := DivideRate(c.total, c.n)
-		if len(got) != len(c.want) {
-			t.Fatalf("DivideRate(%d,%d)=%v want %v", c.total, c.n, got, c.want)
-		}
-		for i := range got {
-			if got[i] != c.want[i] {
-				t.Fatalf("DivideRate(%d,%d)=%v want %v", c.total, c.n, got, c.want)
+var _ = Describe("PollSentCount", func() {
+	It("retries through missing and empty reads until a count appears", func() {
+		calls := 0
+		read := func() (string, error) {
+			calls++
+			switch calls {
+			case 1:
+				return "", errors.New("No such file or directory")
+			case 2:
+				return "", nil // file created but not yet written
+			default:
+				return "4400\n", nil
 			}
 		}
-	}
-}
+		n, err := PollSentCount(read, time.Millisecond, time.Second)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(n).To(Equal(4400))
+		Expect(calls).To(Equal(3))
+	})
 
-func TestParseCount(t *testing.T) {
-	if n, err := ParseCount("123\n"); err != nil || n != 123 {
-		t.Fatalf("got %d, %v", n, err)
-	}
-	if n, err := ParseCount("0"); err != nil || n != 0 {
-		t.Fatalf("got %d, %v", n, err)
-	}
-	if _, err := ParseCount("abc"); err == nil {
-		t.Fatal("expected error")
-	}
-}
+	It("times out carrying the last read error", func() {
+		_, err := PollSentCount(func() (string, error) { return "", errors.New("missing") }, time.Millisecond, 20*time.Millisecond)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("missing"))
+	})
+})
 
-func TestParseCountEmptyAndMissing(t *testing.T) {
-	dir := t.TempDir()
-	empty := filepath.Join(dir, "empty.log")
-	if err := os.WriteFile(empty, nil, 0644); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range []string{filepath.Join(dir, "missing.log"), empty} {
-		out, err := exec.Command("sh", "-c", CountCommand(p)).Output()
-		if err != nil {
-			t.Fatalf("%s: %v", p, err)
-		}
-		n, err := ParseCount(string(out))
-		if err != nil || n != 0 {
-			t.Fatalf("%s: got %d, %v", p, n, err)
-		}
-	}
-	// duplicates and extra text collapse to unique pairs
-	f := filepath.Join(dir, "dups.log")
-	_ = os.WriteFile(f, []byte("x loader=0 seq=1\nx loader=0 seq=1\ny loader=1 seq=1\n"), 0644)
-	out, _ := exec.Command("sh", "-c", CountCommand(f)).Output()
-	if n, _ := ParseCount(string(out)); n != 2 {
-		t.Fatalf("expected 2 unique pairs, got %d", n)
-	}
-}
+var _ = Describe("DivideRate", func() {
+	DescribeTable("splits the total across loaders",
+		func(total, n int, want []int) {
+			Expect(DivideRate(total, n)).To(Equal(want))
+		},
+		Entry("even split", 6000, 4, []int{1500, 1500, 1500, 1500}),
+		Entry("remainder goes to the first loader", 6001, 4, []int{1501, 1500, 1500, 1500}),
+		Entry("single loader", 10, 1, []int{10}),
+	)
+})
 
-func TestLoaderVisitor(t *testing.T) {
-	pod := &corev1.Pod{}
-	b := runtime.NewPodBuilder(pod)
-	v := LoaderVisitor("cm", LoaderSpec{Name: "loader-0", RatePerSecond: 1000, Duration: 2 * time.Minute})
-	if err := v(b); err != nil {
-		t.Fatal(err)
-	}
-	var vol *corev1.Volume
-	for i := range pod.Spec.Volumes {
-		if pod.Spec.Volumes[i].Name == "loader-corpus" {
-			vol = &pod.Spec.Volumes[i]
+var _ = Describe("ParseCount", func() {
+	It("parses a trimmed integer", func() {
+		n, err := ParseCount("123\n")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(n).To(Equal(123))
+	})
+
+	It("parses zero", func() {
+		n, err := ParseCount("0")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(n).To(BeZero())
+	})
+
+	It("rejects non-numeric input", func() {
+		_, err := ParseCount("abc")
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("counts zero for empty and missing files and unique pairs for duplicates", func() {
+		dir := tempDir()
+		empty := filepath.Join(dir, "empty.log")
+		Expect(os.WriteFile(empty, nil, 0644)).To(Succeed())
+		for _, p := range []string{filepath.Join(dir, "missing.log"), empty} {
+			out, err := exec.Command("sh", "-c", CountCommand(p)).Output()
+			Expect(err).ToNot(HaveOccurred(), p)
+			n, err := ParseCount(string(out))
+			Expect(err).ToNot(HaveOccurred(), p)
+			Expect(n).To(BeZero(), p)
 		}
-	}
-	if vol == nil || vol.ConfigMap == nil || vol.ConfigMap.Name != "cm" {
-		t.Fatalf("missing configmap volume: %+v", pod.Spec.Volumes)
-	}
-	if len(pod.Spec.Containers) != 1 {
-		t.Fatalf("expected 1 container, got %d", len(pod.Spec.Containers))
-	}
-	c := pod.Spec.Containers[0]
-	if c.Name != "loader-0" || c.Image != LoaderImage {
-		t.Fatalf("unexpected container %s %s", c.Name, c.Image)
-	}
-	if strings.Join(append(append([]string{}, c.Command...), c.Args...), " ") != "sh /tmp/loader/run.sh" {
-		t.Fatalf("unexpected cmd %v %v", c.Command, c.Args)
-	}
-	env := map[string]string{}
-	for _, e := range c.Env {
-		env[e.Name] = e.Value
-	}
-	for k, want := range map[string]string{"LINES_PER_SEC": "1000", "DURATION_SEC": "120", "LOADER_ID": "0", "CORPUS": "/tmp/loader/corpus.log"} {
-		if env[k] != want {
-			t.Fatalf("env %s=%q want %q", k, env[k], want)
+		// duplicates and extra text collapse to unique pairs
+		f := filepath.Join(dir, "dups.log")
+		_ = os.WriteFile(f, []byte("x loader=0 seq=1\nx loader=0 seq=1\ny loader=1 seq=1\n"), 0644)
+		out, _ := exec.Command("sh", "-c", CountCommand(f)).Output()
+		n, _ := ParseCount(string(out))
+		Expect(n).To(Equal(2), "expected 2 unique pairs")
+	})
+})
+
+var _ = Describe("LoaderVisitor", func() {
+	It("adds the corpus volume and a configured loader container", func() {
+		pod := &corev1.Pod{}
+		b := runtime.NewPodBuilder(pod)
+		v := LoaderVisitor("cm", LoaderSpec{Name: "loader-0", RatePerSecond: 1000, Duration: 2 * time.Minute})
+		Expect(v(b)).To(Succeed())
+		var vol *corev1.Volume
+		for i := range pod.Spec.Volumes {
+			if pod.Spec.Volumes[i].Name == "loader-corpus" {
+				vol = &pod.Spec.Volumes[i]
+			}
 		}
-	}
-	if len(c.VolumeMounts) != 1 || c.VolumeMounts[0].Name != "loader-corpus" || c.VolumeMounts[0].MountPath != "/tmp/loader" {
-		t.Fatalf("unexpected mounts %+v", c.VolumeMounts)
-	}
-}
+		Expect(vol).ToNot(BeNil(), "missing configmap volume: %+v", pod.Spec.Volumes)
+		Expect(vol.ConfigMap).ToNot(BeNil(), "missing configmap volume: %+v", pod.Spec.Volumes)
+		Expect(vol.ConfigMap.Name).To(Equal("cm"))
+		Expect(pod.Spec.Containers).To(HaveLen(1))
+		c := pod.Spec.Containers[0]
+		Expect(c.Name).To(Equal("loader-0"))
+		Expect(c.Image).To(Equal(LoaderImage))
+		Expect(strings.Join(append(append([]string{}, c.Command...), c.Args...), " ")).To(Equal("sh /tmp/loader/run.sh"))
+		env := map[string]string{}
+		for _, e := range c.Env {
+			env[e.Name] = e.Value
+		}
+		for k, want := range map[string]string{"LINES_PER_SEC": "1000", "DURATION_SEC": "120", "LOADER_ID": "0", "CORPUS": "/tmp/loader/corpus.log"} {
+			Expect(env).To(HaveKeyWithValue(k, want))
+		}
+		Expect(c.VolumeMounts).To(HaveLen(1))
+		Expect(c.VolumeMounts[0].Name).To(Equal("loader-corpus"))
+		Expect(c.VolumeMounts[0].MountPath).To(Equal("/tmp/loader"))
+	})
+})

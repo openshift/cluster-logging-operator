@@ -2,88 +2,71 @@ package support
 
 import (
 	"errors"
-	"strings"
-	"testing"
 	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
-func TestWaitForDrainReturnsStableCount(t *testing.T) {
-	old := drainPollInterval
-	drainPollInterval = 5 * time.Millisecond
-	defer func() { drainPollInterval = old }()
+var _ = Describe("WaitForDrain", func() {
+	BeforeEach(func() {
+		old := drainPollInterval
+		drainPollInterval = 5 * time.Millisecond
+		DeferCleanup(func() { drainPollInterval = old })
+	})
 
-	counts := []int{1, 5, 9, 10}
-	i := 0
-	fn := func() (int, error) {
-		c := counts[min(i, len(counts)-1)]
-		i++
-		return c, nil
-	}
-	got, err := WaitForDrain(fn, 30*time.Millisecond, 2*time.Second)
-	if err != nil || got != 10 {
-		t.Fatalf("got %d, %v; want 10, nil", got, err)
-	}
-}
-
-func TestWaitForDrainTimesOutWhenAlwaysChanging(t *testing.T) {
-	old := drainPollInterval
-	drainPollInterval = 5 * time.Millisecond
-	defer func() { drainPollInterval = old }()
-
-	n := 0
-	fn := func() (int, error) { n++; return n, nil }
-	got, err := WaitForDrain(fn, 50*time.Millisecond, 100*time.Millisecond)
-	if err == nil {
-		t.Fatalf("expected timeout error, got count %d", got)
-	}
-	if got == 0 {
-		t.Fatalf("expected last observed count, got 0")
-	}
-}
-
-func TestWaitForDrainToleratesTransientErrors(t *testing.T) {
-	old := drainPollInterval
-	drainPollInterval = 5 * time.Millisecond
-	defer func() { drainPollInterval = old }()
-
-	calls := 0
-	fn := func() (int, error) {
-		calls++
-		if calls == 2 {
-			return 0, errors.New("exec failed")
+	It("returns the stable count", func() {
+		counts := []int{1, 5, 9, 10}
+		i := 0
+		fn := func() (int, error) {
+			c := counts[min(i, len(counts)-1)]
+			i++
+			return c, nil
 		}
-		return 7, nil
-	}
-	got, err := WaitForDrain(fn, 30*time.Millisecond, 2*time.Second)
-	if err != nil || got != 7 {
-		t.Fatalf("got %d, %v; want 7, nil", got, err)
-	}
-}
+		got, err := WaitForDrain(fn, 30*time.Millisecond, 2*time.Second)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(got).To(Equal(10))
+	})
 
-func TestWaitForDrainTimeoutIncludesLastError(t *testing.T) {
-	old := drainPollInterval
-	drainPollInterval = 5 * time.Millisecond
-	defer func() { drainPollInterval = old }()
+	It("times out when the count is always changing", func() {
+		n := 0
+		fn := func() (int, error) { n++; return n, nil }
+		got, err := WaitForDrain(fn, 50*time.Millisecond, 100*time.Millisecond)
+		Expect(err).To(HaveOccurred(), "expected timeout error, got count %d", got)
+		Expect(got).ToNot(BeZero(), "expected last observed count")
+	})
 
-	fn := func() (int, error) { return 0, errors.New("receiver exec failed") }
-	_, err := WaitForDrain(fn, 50*time.Millisecond, 30*time.Millisecond)
-	if err == nil {
-		t.Fatal("expected timeout error")
-	}
-	if !strings.Contains(err.Error(), "receiver exec failed") {
-		t.Fatalf("timeout error %q does not include the last count error", err)
-	}
-}
+	It("tolerates transient errors", func() {
+		calls := 0
+		fn := func() (int, error) {
+			calls++
+			if calls == 2 {
+				return 0, errors.New("exec failed")
+			}
+			return 7, nil
+		}
+		got, err := WaitForDrain(fn, 30*time.Millisecond, 2*time.Second)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(got).To(Equal(7))
+	})
 
-func TestClusterVersionEmptyOnError(t *testing.T) {
-	old := clusterVersionRun
-	clusterVersionRun = func() (string, error) { return "", errors.New("no cluster") }
-	defer func() { clusterVersionRun = old }()
-	if v := ClusterVersion(); v != "" {
-		t.Fatalf("got %q, want empty", v)
-	}
-	clusterVersionRun = func() (string, error) { return " 4.22.22\n", nil }
-	if v := ClusterVersion(); v != "4.22.22" {
-		t.Fatalf("got %q", v)
-	}
-}
+	It("includes the last error in the timeout error", func() {
+		fn := func() (int, error) { return 0, errors.New("receiver exec failed") }
+		_, err := WaitForDrain(fn, 50*time.Millisecond, 30*time.Millisecond)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("receiver exec failed"))
+	})
+})
+
+var _ = Describe("ClusterVersion", func() {
+	It("is empty on error and trimmed on success", func() {
+		old := clusterVersionRun
+		DeferCleanup(func() { clusterVersionRun = old })
+
+		clusterVersionRun = func() (string, error) { return "", errors.New("no cluster") }
+		Expect(ClusterVersion()).To(BeEmpty())
+
+		clusterVersionRun = func() (string, error) { return " 4.22.22\n", nil }
+		Expect(ClusterVersion()).To(Equal("4.22.22"))
+	})
+})

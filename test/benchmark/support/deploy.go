@@ -84,13 +84,14 @@ func DeployBenchmarkFramework(corpus []string, loaders ...LoaderSpec) (*function
 	return fw, nil
 }
 
-// ReleaseLoaders creates the start signal in each loader container, starting
-// their emission windows.
+// ReleaseLoaders creates the start signal once, in the first loader's
+// container; all loaders share the signal volume, so they start together.
 func ReleaseLoaders(fw *functional.CollectorFunctionalFramework, loaders ...LoaderSpec) error {
-	for _, l := range loaders {
-		if _, err := fw.RunCommand(l.Name, "touch", StartSignalPath); err != nil {
-			return fmt.Errorf("releasing %s: %w", l.Name, err)
-		}
+	if len(loaders) == 0 {
+		return nil
+	}
+	if _, err := fw.RunCommand(loaders[0].Name, "touch", StartSignalPath); err != nil {
+		return fmt.Errorf("releasing loaders via %s: %w", loaders[0].Name, err)
 	}
 	return nil
 }

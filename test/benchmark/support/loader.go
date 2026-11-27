@@ -17,19 +17,26 @@ const LoaderImage = "registry.access.redhat.com/ubi9/ubi"
 const (
 	loaderVolume   = "loader-corpus"
 	loaderMountDir = "/tmp/loader"
+
+	// startVolume is a pod-level emptyDir shared by every loader container so a
+	// single touch releases all loaders at once.
+	startVolume   = "loader-start"
+	startMountDir = "/tmp/loader-start"
 )
 
 // StartSignalPath is the file whose existence releases a loader: the script
 // emits nothing until it appears, so the suites can confirm metrics are
-// flowing before load starts (touch it in each loader container).
-const StartSignalPath = "/tmp/start"
+// flowing before load starts. It lives on a volume shared by all loader
+// containers, so touching it once (in any loader) releases every loader.
+const StartSignalPath = startMountDir + "/start"
 
 const loaderScript = `#!/bin/sh
-# Waits until /tmp/start exists, then emits LINES_PER_SEC lines/sec from the
+# Waits until $START_FILE (default /tmp/loader-start/start) exists, then emits LINES_PER_SEC lines/sec from the
 # corpus for DURATION_SEC seconds, replacing @SEQ@ with a monotonically
 # increasing counter, records the total emitted at /tmp/sent-$LOADER_ID, then
 # idles forever.
-while [ ! -e /tmp/start ]; do sleep 1; done
+START_FILE="${START_FILE:-/tmp/loader-start/start}"
+while [ ! -e "$START_FILE" ]; do sleep 1; done
 end=$(( $(date +%s) + DURATION_SEC ))
 n=0
 while [ "$(date +%s)" -lt "$end" ]; do
@@ -87,10 +94,11 @@ func loaderID(name string) string {
 	return name[i:]
 }
 
-// LoaderVisitor adds the corpus volume and one loader container per spec.
+// LoaderVisitor adds the corpus and shared start-signal volumes and one loader container per spec.
 func LoaderVisitor(corpusConfigMapName string, loaders ...LoaderSpec) runtime.PodBuilderVisitor {
 	return func(b *runtime.PodBuilder) error {
 		b.AddConfigMapVolume(loaderVolume, corpusConfigMapName)
+		b.AddEmptyDirVolume(startVolume)
 		for _, l := range loaders {
 			b.AddContainer(l.Name, LoaderImage).
 				WithCmd([]string{"sh", loaderMountDir + "/run.sh"}).
@@ -98,7 +106,9 @@ func LoaderVisitor(corpusConfigMapName string, loaders ...LoaderSpec) runtime.Po
 				AddEnvVar("DURATION_SEC", strconv.Itoa(int(l.Duration.Seconds()))).
 				AddEnvVar("LOADER_ID", loaderID(l.Name)).
 				AddEnvVar("CORPUS", loaderMountDir+"/corpus.log").
+				AddEnvVar("START_FILE", StartSignalPath).
 				AddVolumeMount(loaderVolume, loaderMountDir, "", false).
+				AddVolumeMount(startVolume, startMountDir, "", false).
 				End()
 		}
 		return nil

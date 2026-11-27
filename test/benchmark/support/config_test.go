@@ -58,7 +58,7 @@ var _ = Describe("LoadConfig", func() {
 		Expect(cfg.SettleDuration).To(Equal(15 * time.Second))
 		Expect(cfg.SampleInterval).To(Equal(5 * time.Second))
 		Expect(cfg.MaxLossRatio).To(Equal(0.01))
-		Expect(cfg.Loaders).To(Equal([]int{2, 4, 8}))
+		Expect(cfg.Loaders).To(Equal([]int{10, 20, 30, 40, 50, 60, 70, 80}))
 		Expect(cfg.Ceiling).To(BeZero(), "Ceiling: want 0 (unset)")
 		Expect(cfg.Seed).To(BeEquivalentTo(1))
 		Expect(cfg.CorpusSize).To(Equal(2000))

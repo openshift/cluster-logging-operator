@@ -28,11 +28,10 @@ var _ = Describe("LoaderScript", func() {
 		Expect(os.WriteFile(script, []byte(LoaderScript()), 0755)).To(Succeed())
 		sentFile := filepath.Join("/tmp", "sent-3")
 		_ = os.Remove(sentFile)
-		_ = os.Remove(StartSignalPath)
-		DeferCleanup(func() { _ = os.Remove(StartSignalPath) })
+		startFile := filepath.Join(dir, "start")
 
 		cmd := exec.Command("sh", script)
-		cmd.Env = append(os.Environ(), "LINES_PER_SEC=50", "DURATION_SEC=2", "LOADER_ID=3", "CORPUS="+corpus, "TMPDIR="+dir)
+		cmd.Env = append(os.Environ(), "LINES_PER_SEC=50", "DURATION_SEC=2", "LOADER_ID=3", "CORPUS="+corpus, "START_FILE="+startFile, "TMPDIR="+dir)
 		// own process group so the kill below also reaps the script's sleep child
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		outFile := filepath.Join(dir, "out.log")
@@ -55,11 +54,11 @@ var _ = Describe("LoaderScript", func() {
 		case <-time.After(2500 * time.Millisecond):
 		}
 		outBytes, _ := os.ReadFile(outFile)
-		Expect(outBytes).To(BeEmpty(), "script emitted bytes before %s existed", StartSignalPath)
+		Expect(outBytes).To(BeEmpty(), "script emitted bytes before %s existed", startFile)
 		_, err = os.Stat(sentFile)
 		Expect(err).To(HaveOccurred(), "sent file written before the start signal")
 
-		Expect(os.WriteFile(StartSignalPath, nil, 0644)).To(Succeed())
+		Expect(os.WriteFile(startFile, nil, 0644)).To(Succeed())
 		// Release latency (<=1s) + 2s window + final sleep: allow up to 8s.
 		deadline := time.Now().Add(8 * time.Second)
 		for {
@@ -213,8 +212,43 @@ var _ = Describe("LoaderVisitor", func() {
 		for k, want := range map[string]string{"LINES_PER_SEC": "1000", "DURATION_SEC": "120", "LOADER_ID": "0", "CORPUS": "/tmp/loader/corpus.log"} {
 			Expect(env).To(HaveKeyWithValue(k, want))
 		}
-		Expect(c.VolumeMounts).To(HaveLen(1))
+		Expect(c.VolumeMounts).To(HaveLen(2))
 		Expect(c.VolumeMounts[0].Name).To(Equal("loader-corpus"))
 		Expect(c.VolumeMounts[0].MountPath).To(Equal("/tmp/loader"))
+	})
+
+	It("shares one start-signal emptyDir across every loader container", func() {
+		pod := &corev1.Pod{}
+		b := runtime.NewPodBuilder(pod)
+		specs := []LoaderSpec{
+			{Name: "loader-0", RatePerSecond: 10, Duration: time.Minute},
+			{Name: "loader-1", RatePerSecond: 10, Duration: time.Minute},
+			{Name: "loader-2", RatePerSecond: 10, Duration: time.Minute},
+		}
+		Expect(LoaderVisitor("cm", specs...)(b)).To(Succeed())
+		var vol *corev1.Volume
+		for i := range pod.Spec.Volumes {
+			if pod.Spec.Volumes[i].Name == "loader-start" {
+				vol = &pod.Spec.Volumes[i]
+			}
+		}
+		Expect(vol).ToNot(BeNil(), "missing start volume: %+v", pod.Spec.Volumes)
+		Expect(vol.EmptyDir).ToNot(BeNil())
+		Expect(pod.Spec.Containers).To(HaveLen(3))
+		for _, c := range pod.Spec.Containers {
+			env := map[string]string{}
+			for _, e := range c.Env {
+				env[e.Name] = e.Value
+			}
+			Expect(env).To(HaveKeyWithValue("START_FILE", "/tmp/loader-start/start"), c.Name)
+			var mounted bool
+			for _, m := range c.VolumeMounts {
+				if m.Name == "loader-start" && m.MountPath == "/tmp/loader-start" {
+					mounted = true
+				}
+			}
+			Expect(mounted).To(BeTrue(), "%s lacks the start mount: %+v", c.Name, c.VolumeMounts)
+		}
+		Expect(StartSignalPath).To(Equal("/tmp/loader-start/start"))
 	})
 })

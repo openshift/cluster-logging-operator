@@ -50,7 +50,7 @@ func LoadConfig() (Config, error) {
 		SettleDuration: 15 * time.Second,
 		SampleInterval: 5 * time.Second,
 		MaxLossRatio:   0.01,
-		Loaders:        []int{2, 4, 8},
+		Loaders:        []int{10, 20, 30, 40, 50, 60, 70, 80},
 		Seed:           1,
 		CorpusSize:     2000,
 		ArtifactDir:    defaultArtifactDir(),

@@ -37,7 +37,7 @@ Run `singlecontainer` first: `horizontal` reads the ceiling from
 | `BENCHMARK_SETTLE_DURATION` | `15s` | receiver count must be stable this long |
 | `BENCHMARK_SAMPLE_INTERVAL` | `5s` | collector metrics sampling period |
 | `BENCHMARK_MAX_LOSS_RATIO` | `0.01` | tolerated loss fraction |
-| `BENCHMARK_LOADERS` | `2,4,8` | loader counts (horizontal) |
+| `BENCHMARK_LOADERS` | `10,20,30,40,50,60,70,80` | loader counts (horizontal); scales the number of log sources at constant aggregate rate, any comma list is accepted |
 | `BENCHMARK_CEILING` | unset | explicit ceiling (lps), overrides the artifact |
 | `BENCHMARK_SEED` | `1` | payload corpus seed |
 | `ARTIFACT_DIR` | `<repo-root>/test-output` | results root |

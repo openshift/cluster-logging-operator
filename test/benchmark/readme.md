@@ -115,12 +115,25 @@ warning saying so. The run fails when:
 
 - the median fixed-rung `meanCores` or `meanBytes` exceeds the baseline by more
   than `BENCHMARK_REGRESSION_TOLERANCE` (improvements never fail);
-- a curve's slope exceeds `slope_base + |slope_base| x BENCHMARK_REGRESSION_SLOPE_TOLERANCE`
-  (that is, `slope_base x (1 + tol)` for the usual positive slope);
-- a curve's residual variance exceeds the baseline's times
-  `BENCHMARK_REGRESSION_VAR_TOLERANCE`;
+- a curve's slope exceeds the larger of
+  `slope_base + |slope_base| x BENCHMARK_REGRESSION_SLOPE_TOLERANCE` (that is,
+  `slope_base x (1 + tol)` for the usual positive slope) and the noise floor
+  `slope_base + sigma / (x span of the baseline sweep)`;
+- a curve's residual variance exceeds the larger of the baseline's times
+  `BENCHMARK_REGRESSION_VAR_TOLERANCE` and the noise floor `resolution^2`;
 - any rung, fixed or horizontal, loses a record (zero loss is required);
 - a curve cannot be fitted, or a rung has no resource samples.
+
+The noise floors stop near-flat or noise-free curves from failing on any
+change at all. `timeToConsumeMs` is the typical case: at constant aggregate
+load it is roughly flat across N and quantized to 1s polls, so its baseline
+slope and residual spread are close to zero, and a purely relative limit would
+collapse to zero. `sigma` is the larger of the baseline curve's `residualStd`
+and the metric's resolution. The resolution is 0.005 cores for `cpuMean`,
+1 MiB for `memMean` and 1000 ms for `timeToConsumeMs` (`CurveResolution` and
+`SlopeNoiseK` in `support/regression.go`). The slope floor therefore lets the
+fitted line rise by one noise unit across the swept loader range. Residual
+spread within one resolution unit always passes.
 
 Intercept shifts beyond `|intercept_base| x BENCHMARK_REGRESSION_SLOPE_TOLERANCE`
 produce a warning, not a failure. A shift can come from environmental drift (a

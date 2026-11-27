@@ -261,6 +261,74 @@ var _ = Describe("CompareCurve", func() {
 	})
 })
 
+var _ = Describe("CompareCurve noise floors", func() {
+	// Baseline sweep x span: 10..80 loaders = 70.
+	sweep := func(ys ...float64) []Point {
+		pts := make([]Point, len(ys))
+		for i, y := range ys {
+			pts[i] = Point{X: float64(10 * (i + 1)), Y: y}
+		}
+		return pts
+	}
+	flat := sweep(120000, 120000, 120000, 120000, 120000, 120000, 120000, 120000)
+
+	// timeToConsumeMs resolution is 1000 ms: slope floor = 1000/70 ms per
+	// loader, variance floor = 1000^2.
+	ttcSlopeFloor := 1000.0 / 70
+
+	DescribeTable("a zero-slope, zero-spread timeToConsumeMs baseline",
+		func(cur Fit, wantFailures int, wantSubstr string) {
+			base := Fit{Slope: 0, Intercept: 120000, ResidualStd: 0, N: 8, Points: flat}
+			f, _ := CompareCurve(CurveTimeToConsume, base, cur, 0.25, 3)
+			Expect(f).To(HaveLen(wantFailures), "failures: %v", f)
+			if wantSubstr != "" {
+				Expect(f[0]).To(ContainSubstring(wantSubstr))
+			}
+		},
+		Entry("small positive slope passes", Fit{Slope: 10, Intercept: 120000, N: 8}, 0, ""),
+		Entry("slope at the floor passes", Fit{Slope: ttcSlopeFloor, Intercept: 120000, N: 8}, 0, ""),
+		Entry("slope just over the floor fails", Fit{Slope: ttcSlopeFloor * 1.01, Intercept: 120000, N: 8}, 1, "slope"),
+		Entry("small residual spread passes", Fit{Intercept: 120000, ResidualStd: 900, N: 8}, 0, ""),
+		Entry("spread at the floor passes", Fit{Intercept: 120000, ResidualStd: 1000, N: 8}, 0, ""),
+		Entry("spread just over the floor fails", Fit{Intercept: 120000, ResidualStd: 1001, N: 8}, 1, "residual variance"),
+	)
+
+	It("lets a flat slope pass a slightly negative baseline slope", func() {
+		base := Fit{Slope: -0.001, Intercept: 120000, N: 8, Points: flat}
+		f, _ := CompareCurve(CurveTimeToConsume, base, Fit{Slope: 0, Intercept: 120000, N: 8}, 0.25, 3)
+		Expect(f).To(BeEmpty())
+	})
+
+	It("uses the baseline residual spread when it exceeds the resolution", func() {
+		// cpuMean resolution 0.005 cores; residualStd 0.07 dominates:
+		// floor = 0.07/70 = 0.001 cores per loader over a zero baseline slope.
+		base := Fit{Slope: 0, Intercept: 1, ResidualStd: 0.07, N: 8, Points: flat}
+		f, _ := CompareCurve(CurveCPUMean, base, Fit{Slope: 0.001, Intercept: 1, ResidualStd: 0.07, N: 8}, 0.25, 3)
+		Expect(f).To(BeEmpty())
+		f, _ = CompareCurve(CurveCPUMean, base, Fit{Slope: 0.00101, Intercept: 1, ResidualStd: 0.07, N: 8}, 0.25, 3)
+		Expect(f).To(HaveLen(1))
+	})
+
+	It("applies the cpuMean resolution floors to a noise-free baseline", func() {
+		base := Fit{Slope: 0, Intercept: 1, ResidualStd: 0, N: 8, Points: flat}
+		// slope floor 0.005/70, variance floor 0.005^2
+		f, _ := CompareCurve(CurveCPUMean, base, Fit{Slope: 0.00007, Intercept: 1, ResidualStd: 0.005, N: 8}, 0.25, 3)
+		Expect(f).To(BeEmpty())
+		f, _ = CompareCurve(CurveCPUMean, base, Fit{Slope: 0.00008, Intercept: 1, ResidualStd: 0.0051, N: 8}, 0.25, 3)
+		Expect(f).To(HaveLen(2))
+	})
+
+	It("keeps the relative tolerance when it is looser than the floor", func() {
+		// memMean slope 1 MiB/loader, residualStd 0: floor 1 MiB/70 is far
+		// below the 25% relative allowance.
+		base := Fit{Slope: 1 << 20, Intercept: 1 << 28, N: 8, Points: flat}
+		f, _ := CompareCurve(CurveMemMean, base, Fit{Slope: 1.25 * (1 << 20), Intercept: 1 << 28, N: 8}, 0.25, 3)
+		Expect(f).To(BeEmpty())
+		f, _ = CompareCurve(CurveMemMean, base, Fit{Slope: 1.26 * (1 << 20), Intercept: 1 << 28, N: 8}, 0.25, 3)
+		Expect(f).To(HaveLen(1))
+	})
+})
+
 var _ = Describe("CompareBaselines", func() {
 	curves := map[string]Fit{
 		CurveCPUMean:       {Slope: 1, Intercept: 10, ResidualStd: 1, N: 3},

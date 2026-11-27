@@ -278,26 +278,73 @@ func CompareFixed(baseline, measured FixedRung, tol float64) []string {
 	return failures
 }
 
+// CurveResolution is the smallest meaningful change per metric, in the
+// metric's own units: about one thanos rate-noise step of CPU (0.005 cores),
+// 1 MiB of memory, and one 1s poll of time-to-consume (1000 ms). It is the
+// noise floor CompareCurve applies when the baseline's own residual spread is
+// smaller (including zero). Unknown metrics have no resolution floor.
+var CurveResolution = map[string]float64{
+	CurveCPUMean:       0.005,
+	CurveMemMean:       1 << 20,
+	CurveTimeToConsume: 1000,
+}
+
+// SlopeNoiseK scales the slope noise floor: a new slope may always exceed the
+// baseline slope by enough to move the line SlopeNoiseK noise units across the
+// swept loader range.
+var SlopeNoiseK = 1.0
+
+// curveNoiseFloors returns the absolute floors CompareCurve applies on top of
+// the relative tolerances, so near-flat or noise-free baselines (slope ~0,
+// residualStd ~0, e.g. timeToConsumeMs quantized to 1s polls at constant
+// aggregate load) do not fail on any noise at all.
+//
+// The noise unit is sigma = max(base.ResidualStd, CurveResolution[name]).
+// slopeFloor = SlopeNoiseK x sigma / (x span of the baseline points): the slope
+// that moves the line one noise unit across the sweep (0 when the baseline has
+// no x span). varFloor = CurveResolution[name]^2: residual spread within one
+// resolution unit always passes.
+func curveNoiseFloors(name string, base Fit) (slopeFloor, varFloor float64) {
+	res := CurveResolution[name]
+	sigma := math.Max(base.ResidualStd, res)
+	if len(base.Points) > 0 {
+		lo, hi := base.Points[0].X, base.Points[0].X
+		for _, p := range base.Points {
+			lo, hi = math.Min(lo, p.X), math.Max(hi, p.X)
+		}
+		if span := hi - lo; span > 0 {
+			slopeFloor = SlopeNoiseK * sigma / span
+		}
+	}
+	return slopeFloor, res * res
+}
+
 // CompareCurve checks a newly fitted curve against its baseline fit.
 //
-// Failures: the slope exceeds base.Slope + |base.Slope| x slopeTol (equal to
-// the spec's slope_base x (1 + tol) for a positive baseline slope, and still
-// "worse by tol" for a negative one), or the residual variance exceeds
-// base residual variance x varTol.
+// Failures:
+//   - slope above max(base.Slope + |base.Slope| x slopeTol, base.Slope + slopeFloor).
+//     The relative term equals the spec's slope_base x (1 + tol) for a positive
+//     baseline slope and is still "worse by tol" for a negative one; the
+//     floor term keeps a ~0 baseline slope from failing any positive slope.
+//   - residual variance above max(base variance x varTol, varFloor); the floor
+//     keeps a ~0 baseline spread from failing any noise.
+//
+// See curveNoiseFloors for the floors.
 //
 // Warnings: an intercept shift larger than |base.Intercept| x slopeTol, and a
 // point-count mismatch. Intercept shifts never fail: they cannot distinguish
 // environmental drift from per-event cost (the fixed rung owns that).
 func CompareCurve(name string, base, cur Fit, slopeTol, varTol float64) (failures []string, warnings []string) {
-	slopeLimit := base.Slope + math.Abs(base.Slope)*slopeTol
+	slopeFloor, varFloor := curveNoiseFloors(name, base)
+	slopeLimit := math.Max(base.Slope+math.Abs(base.Slope)*slopeTol, base.Slope+slopeFloor)
 	if cur.Slope > slopeLimit {
-		failures = append(failures, fmt.Sprintf("%s slope: %.4g per loader, baseline %.4g (limit %.4g, tolerance %.0f%%)",
-			name, cur.Slope, base.Slope, slopeLimit, slopeTol*100))
+		failures = append(failures, fmt.Sprintf("%s slope: %.4g per loader, baseline %.4g (limit %.4g: tolerance %.0f%%, noise floor +%.4g)",
+			name, cur.Slope, base.Slope, slopeLimit, slopeTol*100, slopeFloor))
 	}
-	varLimit := base.ResidualVar() * varTol
+	varLimit := math.Max(base.ResidualVar()*varTol, varFloor)
 	if cur.ResidualVar() > varLimit {
-		failures = append(failures, fmt.Sprintf("%s residual variance: %.4g (std %.4g), baseline %.4g (std %.4g); limit %.4g (%.4gx)",
-			name, cur.ResidualVar(), cur.ResidualStd, base.ResidualVar(), base.ResidualStd, varLimit, varTol))
+		failures = append(failures, fmt.Sprintf("%s residual variance: %.4g (std %.4g), baseline %.4g (std %.4g); limit %.4g (%.4gx, noise floor %.4g)",
+			name, cur.ResidualVar(), cur.ResidualStd, base.ResidualVar(), base.ResidualStd, varLimit, varTol, varFloor))
 	}
 	if shift := cur.Intercept - base.Intercept; math.Abs(shift) > math.Abs(base.Intercept)*slopeTol {
 		warnings = append(warnings, fmt.Sprintf("%s intercept shifted %+.4g: %.4g vs baseline %.4g (environmental drift or per-event cost; see the fixed-rung check)",

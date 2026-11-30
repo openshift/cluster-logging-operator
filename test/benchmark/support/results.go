@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -70,14 +71,20 @@ func ComputeLossRatio(sent, receivedUnique int) float64 {
 	return float64(sent-receivedUnique) / float64(sent)
 }
 
-// ComputeCeiling returns the highest rate among rungs whose loss ratio does not
-// exceed maxLoss, or 0 if no rung qualifies.
+// ComputeCeiling returns the highest rate below the first rate (in rate
+// order) whose loss ratio exceeds maxLoss, or 0 when there is none. Rungs above
+// the first failure are ignored even when lossless: a ladder run in parallel
+// waves measures one rung past the stop point, and a chance lossless result
+// there must not lift the ceiling over a failed rate.
 func ComputeCeiling(rungs []RungResult, maxLoss float64) int {
+	sorted := slices.Clone(rungs)
+	slices.SortStableFunc(sorted, func(a, b RungResult) int { return a.Rate - b.Rate })
 	ceiling := 0
-	for _, r := range rungs {
-		if r.LossRatio <= maxLoss && r.Rate > ceiling {
-			ceiling = r.Rate
+	for _, r := range sorted {
+		if r.LossRatio > maxLoss {
+			break
 		}
+		ceiling = r.Rate
 	}
 	return ceiling
 }

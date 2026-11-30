@@ -53,8 +53,35 @@ your environment.
 | `BENCHMARK_CEILING` | unset | explicit ceiling (lps), overrides the artifact |
 | `BENCHMARK_SEED` | `1` | payload config seed |
 | `BENCHMARK_ORDER_SEED` | fresh per run | seed for the shuffled loader-count order of the horizontal and regression sweeps; set it to replay a logged run |
+| `BENCHMARK_NODES` | every ready, schedulable, untainted worker | comma-separated node names to run rungs on, one rung per node at a time (see below) |
 | `BENCHMARK_LOAD_CLIENT_IMAGE` | `quay.io/openshift-logging/cluster-logging-load-client:latest` | loader container image (see below) |
 | `ARTIFACT_DIR` | `<repo-root>/test-output` | results root |
+
+## Nodes and parallel rungs
+
+Each rung's pod is pinned to one node with a `nodeSelector` on the node's
+`kubernetes.io/hostname` label. Every suite runs one rung per node at a time,
+so with N nodes up to N rungs run side by side and a run takes roughly 1/N of
+the time. A rung's collector, loaders and receiver share one pod, and its logs
+go to that node's disk, so rungs on different nodes do not compete for CPU,
+disk or network.
+
+- **Horizontal and regression suites**: rungs are queued (the regression
+  suite queues its fixed-rung repetitions, then the shuffled sweep) and each
+  node takes the next rung when it is free, so which node runs which loader
+  count is effectively random too.
+- **Single-container ladder**: runs in waves of one rate per node and stops
+  after the first wave containing a rung over the loss threshold. A wave can
+  measure a rate past the stop point; the ceiling ignores any rung above the
+  first failed rate.
+- A rung that fails stops its node (the node may be broken); the remaining
+  nodes finish the queue, and the failure is reported.
+
+Pinning does not keep other workloads off a node. Set `BENCHMARK_NODES` to
+leave nodes free for other tests sharing the cluster, and keep those tests off
+the benchmark's nodes: at the ceiling a rung uses most of an m7i.xlarge
+worker's CPU, so a neighbour changes time-to-consume and loss. The rung's
+`node` is recorded in every result.
 
 ## Loader image
 

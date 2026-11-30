@@ -41,6 +41,16 @@ var _ = Describe("ComputeCeiling", func() {
 		Expect(ComputeCeiling(rungs, 0.01)).To(Equal(2000))
 	})
 
+	It("ignores a lossless rung above the first failure, such as a speculative parallel rung", func() {
+		rungs := []RungResult{
+			{Rate: 16000, LossRatio: 0},
+			{Rate: 12000, LossRatio: 0},
+			{Rate: 14000, LossRatio: 0.02},
+			{Rate: 1000, LossRatio: 0},
+		}
+		Expect(ComputeCeiling(rungs, 0.01)).To(Equal(12000))
+	})
+
 	It("returns 0 when all rungs fail", func() {
 		failing := []RungResult{
 			{Rate: 1000, LossRatio: 0.1},

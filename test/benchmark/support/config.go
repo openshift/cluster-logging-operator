@@ -39,6 +39,9 @@ type Config struct {
 	// (BENCHMARK_ORDER_SEED). When unset a fresh seed is drawn per run; the
 	// suites log and record it so a run can be replayed.
 	OrderSeed int64
+	// Nodes are the node names rungs run on, one rung per node at a time
+	// (BENCHMARK_NODES). Empty means every ready, schedulable worker.
+	Nodes []string
 	// LoadClientImage is the cluster-logging-load-client image run by the
 	// loader containers (BENCHMARK_LOAD_CLIENT_IMAGE).
 	LoadClientImage string
@@ -147,6 +150,15 @@ func LoadConfig() (Config, error) {
 	if v, ok := os.LookupEnv("BENCHMARK_ORDER_SEED"); ok {
 		if cfg.OrderSeed, err = strconv.ParseInt(strings.TrimSpace(v), 10, 64); err != nil {
 			return Config{}, fmt.Errorf("BENCHMARK_ORDER_SEED: invalid integer %q: %w", v, err)
+		}
+	}
+	if v, ok := os.LookupEnv("BENCHMARK_NODES"); ok {
+		for _, part := range strings.Split(v, ",") {
+			name := strings.TrimSpace(part)
+			if name == "" {
+				return Config{}, fmt.Errorf("BENCHMARK_NODES: empty node name in list %q", v)
+			}
+			cfg.Nodes = append(cfg.Nodes, name)
 		}
 	}
 	if v, ok := os.LookupEnv("BENCHMARK_LOAD_CLIENT_IMAGE"); ok {

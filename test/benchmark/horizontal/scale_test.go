@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -49,14 +50,29 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 			SweepOrderSeed: cfg.OrderSeed,
 		}
 
-		// Run every loader count, persisting after each, and record assertion
-		// failures instead of failing inline: one bad N must neither discard the
-		// measured results nor skip the remaining loader counts.
-		var failures []string
+		nodes, err := support.ResolveNodes(cfg.Nodes)
+		if err != nil {
+			Fail(fmt.Sprintf("cannot choose nodes for the rungs: %v", err))
+		}
+
+		// Run every loader count, one rung per node at a time, persisting after
+		// each, and record assertion failures instead of failing inline: one bad
+		// N must neither discard the measured results nor skip the remaining
+		// loader counts.
+		var (
+			mu       sync.Mutex
+			failures []string
+		)
 		order := support.SweepOrder(cfg.Loaders, cfg.OrderSeed)
-		fmt.Fprintf(GinkgoWriter, "sweep order %v (replay with BENCHMARK_ORDER_SEED=%d)\n", order, cfg.OrderSeed)
-		for _, n := range order {
-			rung := runRung(n, ceiling, cfg, doc)
+		fmt.Fprintf(GinkgoWriter, "sweep order %v (replay with BENCHMARK_ORDER_SEED=%d) on %d node(s): %v\n",
+			order, cfg.OrderSeed, len(nodes), support.NodeNames(nodes))
+		errs := support.RunOnNodes(nodes, len(order), func(i int, node support.Node) {
+			n := order[i]
+			fmt.Fprintf(GinkgoWriter, "%d loaders sharing %d lps on %s\n", n, ceiling, node.Name)
+			rung := runRung(n, ceiling, cfg, doc, node)
+
+			mu.Lock()
+			defer mu.Unlock()
 			fmt.Fprintln(GinkgoWriter, support.FormatRung(rung))
 			result.Rungs = append(result.Rungs, rung)
 			path, err := result.Write(cfg.ArtifactDir)
@@ -71,6 +87,9 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 				failures = append(failures, fmt.Sprintf("no resource samples collected with %d loaders (source=%s); check metrics access",
 					n, rung.Resources.Source))
 			}
+		})
+		for _, err := range errs {
+			failures = append(failures, err.Error())
 		}
 
 		fmt.Fprintf(GinkgoWriter, "%s\n", result.Summary())
@@ -83,13 +102,13 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 // records per second, waits until collector metrics are available, releases
 // the loaders (sampling resources over exactly the emission window), waits for
 // the receiver to drain and tears down.
-func runRung(n, total int, cfg support.Config, doc support.PayloadConfigDoc) support.RungResult {
+func runRung(n, total int, cfg support.Config, doc support.PayloadConfigDoc, node support.Node) support.RungResult {
 	rates := support.DivideRate(total, n)
 	specs := make([]support.LoaderSpec, n)
 	for i := range specs {
 		specs[i] = support.LoaderSpec{Name: fmt.Sprintf("loader-%d", i), RatePerSecond: rates[i], Duration: cfg.RunDuration}
 	}
-	fw, err := support.DeployBenchmarkFramework(cfg.LoadClientImage, doc, specs...)
+	fw, err := support.DeployBenchmarkFramework(cfg.LoadClientImage, doc, node, specs...)
 	Expect(err).ToNot(HaveOccurred())
 	defer fw.Cleanup()
 

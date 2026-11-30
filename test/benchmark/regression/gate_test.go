@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -40,6 +41,8 @@ type plan struct {
 	seed        int64
 	orderSeed   int64
 	runDuration time.Duration
+	// nodes run the rungs, one rung per node at a time.
+	nodes []support.Node
 }
 
 var _ = Describe("[benchmark] viaq v1 regression gate", Label("benchmark"), func() {
@@ -80,6 +83,7 @@ var _ = Describe("[benchmark] viaq v1 regression gate", Label("benchmark"), func
 			seed:        cfg.Seed,
 			orderSeed:   cfg.OrderSeed,
 			runDuration: cfg.RunDuration,
+			nodes:       resolveNodes(cfg),
 		})
 		plotCurves(cfg.ArtifactDir, got, nil)
 		writeCandidate(cfg.ArtifactDir, got)
@@ -112,6 +116,7 @@ var _ = Describe("[benchmark] viaq v1 regression gate", Label("benchmark"), func
 		}
 
 		p := gatePlan(cfg, base)
+		p.nodes = resolveNodes(cfg)
 		got, failures := measure(cfg, p)
 		plotCurves(cfg.ArtifactDir, got, base.Curves)
 		writeCandidate(cfg.ArtifactDir, got)
@@ -187,8 +192,12 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 		Ceiling:        p.ceiling,
 		SweepOrderSeed: p.orderSeed,
 	}
-	var failures []string
-	nodes := map[string]bool{}
+	var (
+		mu        sync.Mutex
+		failures  []string
+		seenNodes = map[string]bool{}
+	)
+	// record runs with mu held.
 	record := func(r support.RungResult) {
 		fmt.Fprintln(GinkgoWriter, support.FormatRung(r))
 		result.Rungs = append(result.Rungs, r)
@@ -196,7 +205,7 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 		Expect(err).ToNot(HaveOccurred())
 		fmt.Fprintf(GinkgoWriter, "artifact: %s\n", path)
 		if r.Node != "" {
-			nodes[r.Node] = true
+			seenNodes[r.Node] = true
 		}
 		if r.Resources.Samples == 0 {
 			failures = append(failures, fmt.Sprintf("no resource samples collected with %d loaders at %d lps (source=%s); check metrics access",
@@ -204,21 +213,50 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 		}
 	}
 
-	reps := make([]support.RungResult, 0, p.reps)
-	for i := 0; i < p.reps; i++ {
-		fmt.Fprintf(GinkgoWriter, "fixed rung %d/%d at %d lps\n", i+1, p.reps, p.rate)
-		r := runRung(1, p.rate, p.runDuration, cfg, doc)
-		record(r)
-		reps = append(reps, r)
-	}
+	// One queue: the fixed-rung repetitions, then the sweep in shuffled order.
+	// Each node runs one rung at a time, so rungs never share a node.
 	order := support.SweepOrder(p.loaders, p.orderSeed)
-	fmt.Fprintf(GinkgoWriter, "sweep order %v (replay with BENCHMARK_ORDER_SEED=%d)\n", order, p.orderSeed)
-	horizontal := make([]support.RungResult, 0, len(order))
+	fmt.Fprintf(GinkgoWriter, "sweep order %v (replay with BENCHMARK_ORDER_SEED=%d) on %d node(s): %v\n",
+		order, p.orderSeed, len(p.nodes), support.NodeNames(p.nodes))
+	type job struct {
+		fixed    bool
+		loaders  int
+		total    int
+		describe string
+	}
+	jobs := make([]job, 0, p.reps+len(order))
+	for i := 0; i < p.reps; i++ {
+		jobs = append(jobs, job{fixed: true, loaders: 1, total: p.rate,
+			describe: fmt.Sprintf("fixed rung %d/%d at %d lps", i+1, p.reps, p.rate)})
+	}
 	for _, n := range order {
-		fmt.Fprintf(GinkgoWriter, "horizontal sweep: %d loaders sharing %d lps\n", n, p.ceiling)
-		r := runRung(n, p.ceiling, p.runDuration, cfg, doc)
+		jobs = append(jobs, job{loaders: n, total: p.ceiling,
+			describe: fmt.Sprintf("horizontal sweep: %d loaders sharing %d lps", n, p.ceiling)})
+	}
+	measured := make([]*support.RungResult, len(jobs))
+	errs := support.RunOnNodes(p.nodes, len(jobs), func(i int, node support.Node) {
+		j := jobs[i]
+		fmt.Fprintf(GinkgoWriter, "%s on %s\n", j.describe, node.Name)
+		r := runRung(j.loaders, j.total, p.runDuration, cfg, doc, node)
+		mu.Lock()
+		defer mu.Unlock()
+		measured[i] = &r
 		record(r)
-		horizontal = append(horizontal, r)
+	})
+	for _, err := range errs {
+		failures = append(failures, err.Error())
+	}
+	reps := make([]support.RungResult, 0, p.reps)
+	horizontal := make([]support.RungResult, 0, len(order))
+	for i, r := range measured {
+		switch {
+		case r == nil:
+			// failed; already reported through errs
+		case jobs[i].fixed:
+			reps = append(reps, *r)
+		default:
+			horizontal = append(horizontal, *r)
+		}
 	}
 	fmt.Fprintf(GinkgoWriter, "%s\n", result.Summary())
 
@@ -233,8 +271,8 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 		}
 	}
 
-	nodeList := make([]string, 0, len(nodes))
-	for n := range nodes {
+	nodeList := make([]string, 0, len(seenNodes))
+	for n := range seenNodes {
 		nodeList = append(nodeList, n)
 	}
 	sort.Strings(nodeList)
@@ -254,6 +292,16 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 		Curves:           fits,
 		Horizontal:       horizontal,
 	}, failures
+}
+
+// resolveNodes picks the nodes rungs run on (BENCHMARK_NODES, or every
+// ready worker), failing the spec when none are usable.
+func resolveNodes(cfg support.Config) []support.Node {
+	nodes, err := support.ResolveNodes(cfg.Nodes)
+	if err != nil {
+		Fail(fmt.Sprintf("cannot choose nodes for the rungs: %v", err))
+	}
+	return nodes
 }
 
 // writeCandidate stores this run's baseline-shaped result in the artifact dir
@@ -284,13 +332,13 @@ func plotCurves(artifactDir string, got support.Baseline, base map[string]suppor
 // the loaders (sampling resources over exactly the emission window), measures
 // the time until the receiver has consumed every sent record, waits for the
 // receiver count to settle and tears down.
-func runRung(n, total int, runDuration time.Duration, cfg support.Config, doc support.PayloadConfigDoc) support.RungResult {
+func runRung(n, total int, runDuration time.Duration, cfg support.Config, doc support.PayloadConfigDoc, node support.Node) support.RungResult {
 	rates := support.DivideRate(total, n)
 	specs := make([]support.LoaderSpec, n)
 	for i := range specs {
 		specs[i] = support.LoaderSpec{Name: fmt.Sprintf("loader-%d", i), RatePerSecond: rates[i], Duration: runDuration}
 	}
-	fw, err := support.DeployBenchmarkFramework(cfg.LoadClientImage, doc, specs...)
+	fw, err := support.DeployBenchmarkFramework(cfg.LoadClientImage, doc, node, specs...)
 	Expect(err).ToNot(HaveOccurred())
 	defer fw.Cleanup()
 

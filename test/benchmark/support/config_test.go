@@ -19,6 +19,7 @@ var benchmarkEnvVars = []string{
 	"BENCHMARK_LOADERS",
 	"BENCHMARK_CEILING",
 	"BENCHMARK_ORDER_SEED",
+	"BENCHMARK_NODES",
 	"BENCHMARK_SEED",
 	"BENCHMARK_LOAD_CLIENT_IMAGE",
 	"ARTIFACT_DIR",
@@ -67,6 +68,20 @@ var _ = Describe("LoadConfig", func() {
 		Expect(filepath.IsAbs(cfg.ArtifactDir)).To(BeTrue(), "ArtifactDir: want absolute path, got %q", cfg.ArtifactDir)
 		Expect(cfg.ArtifactDir).To(HaveSuffix(string(filepath.Separator) + "test-output"))
 		Expect(cfg.OrderSeed).ToNot(BeZero(), "OrderSeed: want a fresh non-zero seed when unset")
+		Expect(cfg.Nodes).To(BeEmpty(), "Nodes: want empty (discover workers) when unset")
+	})
+
+	It("reads the node list from BENCHMARK_NODES", func() {
+		setEnv("BENCHMARK_NODES", "ip-10-0-1-52.ec2.internal, ip-10-0-1-159.ec2.internal")
+		cfg, err := LoadConfig()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cfg.Nodes).To(Equal([]string{"ip-10-0-1-52.ec2.internal", "ip-10-0-1-159.ec2.internal"}))
+	})
+
+	It("rejects an empty entry in BENCHMARK_NODES", func() {
+		setEnv("BENCHMARK_NODES", "a,,b")
+		_, err := LoadConfig()
+		Expect(err).To(MatchError(ContainSubstring("BENCHMARK_NODES")))
 	})
 
 	It("replays a sweep order from BENCHMARK_ORDER_SEED", func() {

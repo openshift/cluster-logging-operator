@@ -52,8 +52,9 @@ func hostPathVisitor() runtime.PodBuilderVisitor {
 
 // DeployBenchmarkFramework deploys a collector pod (viaq v1 default) with an
 // http receiver and the given loader containers (running the load-client
-// image with the payload config doc), all in a fresh test namespace. The caller owns fw.Cleanup().
-func DeployBenchmarkFramework(image string, doc PayloadConfigDoc, loaders ...LoaderSpec) (*functional.CollectorFunctionalFramework, error) {
+// image with the payload config doc), all in a fresh test namespace, pinned to
+// node (a zero Node leaves it to the scheduler). The caller owns fw.Cleanup().
+func DeployBenchmarkFramework(image string, doc PayloadConfigDoc, node Node, loaders ...LoaderSpec) (*functional.CollectorFunctionalFramework, error) {
 	fw := functional.NewCollectorFunctionalFramework()
 
 	testruntime.NewClusterLogForwarderBuilder(fw.Forwarder).
@@ -76,7 +77,7 @@ func DeployBenchmarkFramework(image string, doc PayloadConfigDoc, loaders ...Loa
 		return nil, fmt.Errorf("creating payload configmap: %w", err)
 	}
 
-	visitors := append(fw.AddOutputContainersVisitors(), hostPathVisitor(), LoaderVisitor(image, PayloadConfigMapName, loaders...))
+	visitors := append(fw.AddOutputContainersVisitors(), hostPathVisitor(), LoaderVisitor(image, PayloadConfigMapName, loaders...), NodeVisitor(node))
 	if err := fw.DeployWithVisitors(visitors); err != nil {
 		fw.Cleanup()
 		return nil, fmt.Errorf("deploying benchmark framework: %w", err)

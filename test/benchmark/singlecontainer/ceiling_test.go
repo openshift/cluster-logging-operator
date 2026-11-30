@@ -40,27 +40,53 @@ var _ = Describe("[benchmark] viaq v1 single-container throughput ceiling", Labe
 			ClusterVersion: support.ClusterVersion(),
 		}
 
-		for i, rate := range cfg.Rates {
-			out := runRung(i, rate, cfg, doc)
-			rung := out.rung
-			fmt.Fprintln(GinkgoWriter, support.FormatRung(rung))
+		nodes, err := support.ResolveNodes(cfg.Nodes)
+		if err != nil {
+			Fail(fmt.Sprintf("cannot choose nodes for the rungs: %v", err))
+		}
+		fmt.Fprintf(GinkgoWriter, "ladder %v in waves of %d on: %v\n", cfg.Rates, len(nodes), support.NodeNames(nodes))
 
-			// Persist every completed rung before asserting on it, so a failing
+		// The ladder runs in waves of one rate per node and stops after the
+		// first wave with a rung over the loss threshold. A wave can measure
+		// a rate past the stop point; ComputeCeiling ignores rungs above the
+		// first failure, so that cannot lift the ceiling.
+		for start := 0; start < len(cfg.Rates); start += len(nodes) {
+			wave := cfg.Rates[start:min(start+len(nodes), len(cfg.Rates))]
+			outs := make([]*rungOutcome, len(wave))
+			errs := support.RunOnNodes(nodes, len(wave), func(j int, node support.Node) {
+				fmt.Fprintf(GinkgoWriter, "%d lps on %s\n", wave[j], node.Name)
+				out := runRung(start+j, wave[j], cfg, doc, node)
+				outs[j] = &out
+			})
+
+			// Persist every completed rung before asserting on any, so a failing
 			// rung never discards the results already measured.
-			result.Rungs = append(result.Rungs, rung)
+			for _, out := range outs {
+				if out == nil {
+					continue
+				}
+				fmt.Fprintln(GinkgoWriter, support.FormatRung(out.rung))
+				result.Rungs = append(result.Rungs, out.rung)
+			}
 			result.Ceiling = support.ComputeCeiling(result.Rungs, cfg.MaxLossRatio)
 			path, err := result.Write(cfg.ArtifactDir)
 			Expect(err).ToNot(HaveOccurred())
 			fmt.Fprintf(GinkgoWriter, "artifact: %s\n%s\n", path, result.Summary())
+			Expect(errs).To(BeEmpty(), "rungs failed in the wave starting at %d lps", wave[0])
 
-			Expect(rung.Resources.Samples).To(BeNumerically(">", 0),
-				"no resource samples collected (source=%s); check metrics access", rung.Resources.Source)
-			if i == 0 {
-				Expect(out.levelsErr).ToNot(HaveOccurred())
-				Expect(len(out.levels)).To(BeNumerically(">=", 3), "expected at least 3 distinct levels, got %v", out.levels)
-				Expect(rung.LossRatio).To(BeZero(), "the first (baseline) rung must be lossless")
+			stop := false
+			for j, out := range outs {
+				rung := out.rung
+				Expect(rung.Resources.Samples).To(BeNumerically(">", 0),
+					"no resource samples collected at %d lps (source=%s); check metrics access", rung.Rate, rung.Resources.Source)
+				if start+j == 0 {
+					Expect(out.levelsErr).ToNot(HaveOccurred())
+					Expect(len(out.levels)).To(BeNumerically(">=", 3), "expected at least 3 distinct levels, got %v", out.levels)
+					Expect(rung.LossRatio).To(BeZero(), "the first (baseline) rung must be lossless")
+				}
+				stop = stop || rung.LossRatio > cfg.MaxLossRatio
 			}
-			if rung.LossRatio > cfg.MaxLossRatio {
+			if stop {
 				break
 			}
 		}
@@ -79,9 +105,9 @@ type rungOutcome struct {
 // available, releases one loader for the emission window (sampling resources
 // over exactly that window), waits for the receiver to drain and tears
 // everything down.
-func runRung(idx, rate int, cfg support.Config, doc support.PayloadConfigDoc) rungOutcome {
+func runRung(idx, rate int, cfg support.Config, doc support.PayloadConfigDoc, node support.Node) rungOutcome {
 	loader := support.LoaderSpec{Name: "loader-0", RatePerSecond: rate, Duration: cfg.RunDuration}
-	fw, err := support.DeployBenchmarkFramework(cfg.LoadClientImage, doc, loader)
+	fw, err := support.DeployBenchmarkFramework(cfg.LoadClientImage, doc, node, loader)
 	Expect(err).ToNot(HaveOccurred())
 	defer fw.Cleanup()
 

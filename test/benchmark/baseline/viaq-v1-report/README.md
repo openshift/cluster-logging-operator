@@ -30,6 +30,20 @@ loader delivered only about 14.4k at its 16k rung.
 ## Horizontal sweeps (14,000 lps total, 10–80 loaders)
 
 Both sweeps had zero loss at every loader count, with 1,680,000 sent per rung.
+The plots show the regenerate run that wrote `viaq-v1.json`. Each point is one
+rung, and the line is the Theil–Sen fit stored in the baseline.
+
+### Collector CPU (mean)
+
+![Collector CPU mean vs loaders](regression-cpuMean.png)
+
+### Collector memory (mean)
+
+![Collector memory mean vs loaders](regression-memMean.png)
+
+### Time to consume
+
+![Time to consume vs loaders](regression-timeToConsumeMs.png)
 
 ## Caveat: the curve slopes are partly run drift
 

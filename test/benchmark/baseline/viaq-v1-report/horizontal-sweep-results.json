@@ -1,0 +1,161 @@
+{
+  "suite": "horizontal",
+  "timestamp": "2026-11-30T12:44:50.662404706-05:00",
+  "seed": 1,
+  "clusterVersion": "4.22.22",
+  "rungs": [
+    {
+      "loaders": 10,
+      "rate": 14000,
+      "sent": 1680000,
+      "sentEstimated": false,
+      "received": 1680000,
+      "throughput": 14000,
+      "lossRatio": 0,
+      "resources": {
+        "samples": 5,
+        "meanCores": 0.924,
+        "peakCores": 1.449,
+        "meanBytes": 505413632,
+        "peakBytes": 618659840,
+        "source": "oc-adm-top"
+      },
+      "timeToConsumeMs": 178560,
+      "node": "ip-10-0-1-159.ec2.internal"
+    },
+    {
+      "loaders": 20,
+      "rate": 14000,
+      "sent": 1680000,
+      "sentEstimated": false,
+      "received": 1680000,
+      "throughput": 14000,
+      "lossRatio": 0,
+      "resources": {
+        "samples": 6,
+        "meanCores": 0.6988333333333334,
+        "peakCores": 1.7590000000000001,
+        "meanBytes": 458752000,
+        "peakBytes": 629145600,
+        "source": "oc-adm-top"
+      },
+      "timeToConsumeMs": 202785,
+      "node": "ip-10-0-1-52.ec2.internal"
+    },
+    {
+      "loaders": 30,
+      "rate": 14000,
+      "sent": 1680000,
+      "sentEstimated": false,
+      "received": 1680000,
+      "throughput": 14000,
+      "lossRatio": 0,
+      "resources": {
+        "samples": 5,
+        "meanCores": 1.052,
+        "peakCores": 1.9060000000000001,
+        "meanBytes": 520513126.4,
+        "peakBytes": 631242752,
+        "source": "oc-adm-top"
+      },
+      "timeToConsumeMs": 174658,
+      "node": "ip-10-0-1-159.ec2.internal"
+    },
+    {
+      "loaders": 40,
+      "rate": 14000,
+      "sent": 1680000,
+      "sentEstimated": false,
+      "received": 1680000,
+      "throughput": 14000,
+      "lossRatio": 0,
+      "resources": {
+        "samples": 7,
+        "meanCores": 0.8671993186777548,
+        "peakCores": 1.489,
+        "meanBytes": 435956004.5714286,
+        "peakBytes": 585105408,
+        "source": "oc-adm-top"
+      },
+      "timeToConsumeMs": 207057,
+      "node": "ip-10-0-1-52.ec2.internal"
+    },
+    {
+      "loaders": 50,
+      "rate": 14000,
+      "sent": 1680000,
+      "sentEstimated": false,
+      "received": 1680000,
+      "throughput": 14000,
+      "lossRatio": 0,
+      "resources": {
+        "samples": 6,
+        "meanCores": 0.7668333333333334,
+        "peakCores": 1.587,
+        "meanBytes": 470461098.6666667,
+        "peakBytes": 659554304,
+        "source": "oc-adm-top"
+      },
+      "timeToConsumeMs": 200834,
+      "node": "ip-10-0-1-52.ec2.internal"
+    },
+    {
+      "loaders": 60,
+      "rate": 14000,
+      "sent": 1680000,
+      "sentEstimated": false,
+      "received": 1680000,
+      "throughput": 14000,
+      "lossRatio": 0,
+      "resources": {
+        "samples": 9,
+        "meanCores": 0.6582596977468891,
+        "peakCores": 2.039,
+        "meanBytes": 510682908.4444444,
+        "peakBytes": 748683264,
+        "source": "prometheus"
+      },
+      "timeToConsumeMs": 269688,
+      "node": "ip-10-0-1-52.ec2.internal"
+    },
+    {
+      "loaders": 70,
+      "rate": 14000,
+      "sent": 1680000,
+      "sentEstimated": false,
+      "received": 1680000,
+      "throughput": 14000,
+      "lossRatio": 0,
+      "resources": {
+        "samples": 7,
+        "meanCores": 0.711142857142857,
+        "peakCores": 1.54,
+        "meanBytes": 549753417.1428572,
+        "peakBytes": 662700032,
+        "source": "oc-adm-top"
+      },
+      "timeToConsumeMs": 234506,
+      "node": "ip-10-0-1-52.ec2.internal"
+    },
+    {
+      "loaders": 80,
+      "rate": 14000,
+      "sent": 1680000,
+      "sentEstimated": false,
+      "received": 1680000,
+      "throughput": 14000,
+      "lossRatio": 0,
+      "resources": {
+        "samples": 9,
+        "meanCores": 1.079668952654713,
+        "peakCores": 1.542,
+        "meanBytes": 567471217.7777778,
+        "peakBytes": 650117120,
+        "source": "oc-adm-top"
+      },
+      "timeToConsumeMs": 209631,
+      "node": "ip-10-0-1-52.ec2.internal"
+    }
+  ],
+  "ceiling": 14000
+}

@@ -52,8 +52,19 @@ func New(id string, o *adapters.Output, inputs []string, secrets observability.S
 }
 
 func kafkaTls(s *sinks.Kafka, o *adapters.Output, secrets observability.Secrets, op utils.Options) {
+	// Exclude vector-side verify flags for tls:// brokers, where — once
+	// file-based TLS material enables SSL — verification is governed by
+	// librdkafka's enable.ssl.certificate.verification (see
+	// librdKafkaOptions), and for non-tls:// brokers without files, where
+	// insecureSkipVerify alone must not enable TLS (LOG-10600). Caveat:
+	// tls:// brokers with insecureSkipVerify but no CA/cert/key emit no
+	// [tls] section at all (pre-existing behavior), so the sink connects
+	// plaintext and the librdkafka option is inert. With files (CA or
+	// cert/key) on non-tls:// brokers, keep emitting the verification
+	// settings so certificate validation stays disabled as before.
+	hasTlsFiles := o.TLS != nil && (o.TLS.CA != nil || o.TLS.Key != nil || o.TLS.Certificate != nil)
 	var additionalOptions []framework.Option
-	if o.TLS != nil && isTlsBrokers(o.Kafka) {
+	if isTlsBrokers(o.Kafka) || !hasTlsFiles {
 		additionalOptions = []framework.Option{
 			{Name: tls.ExcludeInsecureSkipVerify, Value: ""},
 		}

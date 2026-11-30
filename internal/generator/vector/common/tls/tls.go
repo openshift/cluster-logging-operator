@@ -20,7 +20,18 @@ var (
 
 func NewTlsEnabled(comp observability.TransportLayerSecurity, secrets observability.Secrets, op utils.Options, options ...framework.Option) *transport.TlsEnabled {
 	tls := NewTls(comp, secrets, op, options...)
-	if tls != nil && (tls.CAFile != "" || (tls.CRTFile != "" && tls.KeyFile != "")) {
+	if tls == nil {
+		return nil
+	}
+	hasCertKeyPair := tls.CRTFile != "" && tls.KeyFile != ""
+	// LOG-10600: verification settings (insecureSkipVerify) alone enable TLS,
+	// but only when no TLS file material is configured. A half-configured
+	// cert/key pair or a lone key passphrase must stay ignored as before:
+	// vector requires crt_file and key_file together, and the operator does
+	// not validate the generated config, so emitting a partial pair would
+	// produce a config vector rejects outright.
+	noFileMaterial := tls.CAFile == "" && tls.CRTFile == "" && tls.KeyFile == "" && tls.KeyPass == ""
+	if tls.CAFile != "" || hasCertKeyPair || (tls.VerifyCertificate != nil && noFileMaterial) {
 		return &transport.TlsEnabled{
 			TLS:     *tls,
 			Enabled: true,

@@ -1,8 +1,13 @@
 # viaq v1 baseline report
 
 Review artifacts for `../viaq-v1.json`. Measured 2026-11-30 on OpenShift
-4.22.22 (node `ip-10-0-1-159.ec2.internal`) with the Go
-cluster-logging-load-client. Pacing was exact on every rung.
+4.22.22, across both m7i.xlarge workers (`ip-10-0-1-52`, `ip-10-0-1-159`),
+with the Go cluster-logging-load-client. Pacing was exact on every rung.
+
+This baseline predates the `cpuSeconds` metric and the shuffled sweep order.
+The CPU plot below shows the old window-averaged `cpuMean`. The gate on this
+branch expects `cpuSeconds` curves, so the baseline must be regenerated before
+the gate can run.
 
 | File | What it is |
 |---|---|

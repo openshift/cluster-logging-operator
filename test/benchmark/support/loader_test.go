@@ -136,6 +136,7 @@ var _ = Describe("LoaderVisitor", func() {
 			"--start-signal-file=/tmp/loader-start/start",
 			"--duration=120s",
 			"--sent-count-file=/tmp/sent-0",
+			"--web-listen-address=",
 		}))
 		Expect(c.VolumeMounts).To(HaveLen(2))
 		Expect(c.VolumeMounts[0].Name).To(Equal("loader-payload"))
@@ -163,6 +164,8 @@ var _ = Describe("LoaderVisitor", func() {
 		for i, c := range pod.Spec.Containers {
 			Expect(c.Args).To(ContainElements(wantArgs[i]), c.Name)
 			Expect(c.Args).To(ContainElement("--start-signal-file=/tmp/loader-start/start"), c.Name)
+			Expect(c.Args).To(ContainElement("--web-listen-address="), c.Name,
+				"loader metrics listener must be disabled: pod containers share one network namespace")
 			var mounted bool
 			for _, m := range c.VolumeMounts {
 				if m.Name == "loader-start" && m.MountPath == "/tmp/loader-start" {

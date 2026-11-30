@@ -52,7 +52,7 @@ your environment.
 | `BENCHMARK_LOADERS` | `10,20,30,40,50,60,70,80` | loader counts (horizontal); scales the number of log sources at constant aggregate rate, any comma list is accepted |
 | `BENCHMARK_CEILING` | unset | explicit ceiling (lps), overrides the artifact |
 | `BENCHMARK_SEED` | `1` | payload config seed |
-| `BENCHMARK_LOAD_CLIENT_IMAGE` | `quay.io/openshift-logging/cluster-logging-load-client:0.3` | loader container image (see below) |
+| `BENCHMARK_LOAD_CLIENT_IMAGE` | `quay.io/openshift-logging/cluster-logging-load-client:latest` | loader container image (see below) |
 | `ARTIFACT_DIR` | `<repo-root>/test-output` | results root |
 
 ## Loader image
@@ -62,16 +62,21 @@ Each loader container runs the Go-based
 (`--command generate --log-type config`), driven by a JSON payload config
 (six weighted level-format message families, each ending in
 `loader={{LOADER_ID}} seq={{SEQ}}`) mounted from a ConfigMap. The default image
-is `quay.io/openshift-logging/cluster-logging-load-client:0.3`. `:0.3` is
-required because it is the first release with the config-payload feature
-(load-client PR #47: `--payload-config`, `--loader-id`, `--start-signal-file`,
-`--duration`, `--sent-count-file`); earlier tags do not support these flags.
+is `quay.io/openshift-logging/cluster-logging-load-client:latest`. The image
+must include both the config-payload feature (load-client PR #47:
+`--payload-config`, `--loader-id`, `--start-signal-file`, `--duration`,
+`--sent-count-file`) and the `--web-listen-address` flag: pod containers share
+one network namespace, so the benchmark disables each loader's metrics
+listener (`--web-listen-address=`) — without that flag every loader after the
+first in a pod fatal-errors on the default `:8081` bind and crash-loops.
+Earlier tags (`:0.3` and older) do not support these flags; pin a release tag
+once one including them is cut.
 
 Override the image with `BENCHMARK_LOAD_CLIENT_IMAGE`, for example to use a
 mirror in the cluster's internal registry:
 
 ```
-BENCHMARK_LOAD_CLIENT_IMAGE=image-registry.openshift-image-registry.svc:5000/openshift/cluster-logging-load-client:0.3
+BENCHMARK_LOAD_CLIENT_IMAGE=image-registry.openshift-image-registry.svc:5000/openshift/cluster-logging-load-client:latest
 ```
 
 ## Results

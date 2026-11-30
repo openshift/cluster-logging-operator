@@ -62,7 +62,7 @@ var _ = Describe("LoadConfig", func() {
 		Expect(cfg.Loaders).To(Equal([]int{10, 20, 30, 40, 50, 60, 70, 80}))
 		Expect(cfg.Ceiling).To(BeZero(), "Ceiling: want 0 (unset)")
 		Expect(cfg.Seed).To(BeEquivalentTo(1))
-		Expect(cfg.LoadClientImage).To(Equal("quay.io/openshift-logging/cluster-logging-load-client:0.3"))
+		Expect(cfg.LoadClientImage).To(Equal("quay.io/openshift-logging/cluster-logging-load-client:latest"))
 		Expect(filepath.IsAbs(cfg.ArtifactDir)).To(BeTrue(), "ArtifactDir: want absolute path, got %q", cfg.ArtifactDir)
 		Expect(cfg.ArtifactDir).To(HaveSuffix(string(filepath.Separator) + "test-output"))
 	})

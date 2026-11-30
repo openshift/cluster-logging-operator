@@ -81,6 +81,11 @@ func LoaderVisitor(image, payloadConfigMapName string, loaders ...LoaderSpec) ru
 					"--start-signal-file=" + StartSignalPath,
 					"--duration=" + strconv.Itoa(int(l.Duration.Seconds())) + "s",
 					"--sent-count-file=/tmp/sent-" + id,
+					// Pod containers share one network namespace; without
+					// disabling the load-client's default :8081 metrics
+					// listener, every loader after the first fatal-errors
+					// ("address already in use") and crash-loops.
+					"--web-listen-address=",
 				}).
 				AddVolumeMount(loaderVolume, loaderMountDir, "", false).
 				AddVolumeMount(startVolume, startMountDir, "", false).

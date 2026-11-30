@@ -56,9 +56,12 @@ type Config struct {
 	RegenerateBaseline bool
 }
 
-// DefaultLoadClientImage is the loader image; :0.3 is the first release with
-// the config payload feature the benchmark depends on.
-const DefaultLoadClientImage = "quay.io/openshift-logging/cluster-logging-load-client:0.3"
+// DefaultLoadClientImage is the loader image. It must be built from a
+// cluster-logging-load-client that includes both the config payload feature
+// (PR #47) and the --web-listen-address flag: pod containers share one
+// network namespace, so the loaders disable the client's metrics listener.
+// :latest tracks those once merged; pin a release tag when one is cut.
+const DefaultLoadClientImage = "quay.io/openshift-logging/cluster-logging-load-client:latest"
 
 // DefaultLoaders are the default horizontal loader counts; the regression
 // baseline is always generated at these counts.

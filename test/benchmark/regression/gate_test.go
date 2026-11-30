@@ -30,13 +30,15 @@ const (
 )
 
 // plan is what one regression run measures: the fixed rung repeated reps
-// times, then the horizontal sweep dividing ceiling across each loader count.
+// times, then the horizontal sweep dividing ceiling across each loader count,
+// in the order orderSeed shuffles them into.
 type plan struct {
 	rate        int
 	reps        int
 	ceiling     int
 	loaders     []int
 	seed        int64
+	orderSeed   int64
 	runDuration time.Duration
 }
 
@@ -76,6 +78,7 @@ var _ = Describe("[benchmark] viaq v1 regression gate", Label("benchmark"), func
 			ceiling:     ceiling,
 			loaders:     support.DefaultLoaders,
 			seed:        cfg.Seed,
+			orderSeed:   cfg.OrderSeed,
 			runDuration: cfg.RunDuration,
 		})
 		plotCurves(cfg.ArtifactDir, got, nil)
@@ -157,11 +160,14 @@ func gatePlan(cfg support.Config, base support.Baseline) plan {
 		runDuration = d
 	}
 	return plan{
-		rate:        base.FixedRung.Rate,
-		reps:        cfg.RegressionReps,
-		ceiling:     base.Ceiling,
-		loaders:     base.LoaderCounts,
-		seed:        base.Seed,
+		rate:    base.FixedRung.Rate,
+		reps:    cfg.RegressionReps,
+		ceiling: base.Ceiling,
+		loaders: base.LoaderCounts,
+		seed:    base.Seed,
+		// A fresh order per run (unless BENCHMARK_ORDER_SEED replays one):
+		// the order is not part of what is compared.
+		orderSeed:   cfg.OrderSeed,
 		runDuration: runDuration,
 	}
 }
@@ -179,6 +185,7 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 		Seed:           p.seed,
 		ClusterVersion: clusterVersion,
 		Ceiling:        p.ceiling,
+		SweepOrderSeed: p.orderSeed,
 	}
 	var failures []string
 	nodes := map[string]bool{}
@@ -204,14 +211,20 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 		record(r)
 		reps = append(reps, r)
 	}
-	horizontal := make([]support.RungResult, 0, len(p.loaders))
-	for _, n := range p.loaders {
+	order := support.SweepOrder(p.loaders, p.orderSeed)
+	fmt.Fprintf(GinkgoWriter, "sweep order %v (replay with BENCHMARK_ORDER_SEED=%d)\n", order, p.orderSeed)
+	horizontal := make([]support.RungResult, 0, len(order))
+	for _, n := range order {
 		fmt.Fprintf(GinkgoWriter, "horizontal sweep: %d loaders sharing %d lps\n", n, p.ceiling)
 		r := runRung(n, p.ceiling, p.runDuration, cfg, doc)
 		record(r)
 		horizontal = append(horizontal, r)
 	}
 	fmt.Fprintf(GinkgoWriter, "%s\n", result.Summary())
+
+	// Stored by loader count so baseline diffs line up; SweepOrder keeps the
+	// run order.
+	slices.SortFunc(horizontal, func(a, b support.RungResult) int { return a.Loaders - b.Loaders })
 
 	fits, fitErrs := support.FitCurves(horizontal)
 	for _, m := range support.CurveMetrics {
@@ -235,6 +248,8 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 		RunDuration:      p.runDuration.String(),
 		Ceiling:          p.ceiling,
 		LoaderCounts:     append([]int(nil), p.loaders...),
+		SweepOrderSeed:   p.orderSeed,
+		SweepOrder:       order,
 		FixedRung:        support.MedianFixedRung(p.rate, reps),
 		Curves:           fits,
 		Horizontal:       horizontal,
@@ -283,6 +298,10 @@ func runRung(n, total int, runDuration time.Duration, cfg support.Config, doc su
 	Expect(support.WaitForMetrics(af.Fetch, metricsWaitTimeout)).To(Succeed(),
 		"collector metrics never became available; loaders were not started")
 
+	// Total collector CPU is the counter delta from here (collector idle,
+	// loaders gated) until the receiver has drained, so work the collector
+	// does after the emission window is counted.
+	cpu := support.StartCPUCounter(fw.Namespace, fw.Pod.Name, constants.CollectorName)
 	Expect(support.ReleaseLoaders(fw, specs...)).To(Succeed())
 	released := time.Now()
 	sampler := support.NewSampler(cfg.SampleInterval, af.Fetch).WithSource(af.Source)
@@ -315,6 +334,10 @@ func runRung(n, total int, runDuration time.Duration, cfg support.Config, doc su
 	}
 	received, err := support.WaitForDrain(countFn, cfg.SettleDuration, fw.GetMaxReadDuration())
 	Expect(err).ToNot(HaveOccurred())
+	cpuSeconds, cpuErr := cpu.SecondsUntil(time.Now(), support.CPUCounterTimeout)
+	if cpuErr != nil {
+		fmt.Fprintf(GinkgoWriter, "WARNING: total collector cpu unavailable (%v); cpuSeconds recorded as n/a\n", cpuErr)
+	}
 
 	return support.RungResult{
 		Loaders:         n,
@@ -326,6 +349,7 @@ func runRung(n, total int, runDuration time.Duration, cfg support.Config, doc su
 		LossRatio:       support.ComputeLossRatio(sent, received),
 		Resources:       stats,
 		TimeToConsumeMs: timeToConsume,
+		CPUSeconds:      cpuSeconds,
 		Node:            fw.Pod.Spec.NodeName,
 	}
 }

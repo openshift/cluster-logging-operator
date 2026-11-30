@@ -16,7 +16,7 @@ var _ = Describe("PlotCurve", func() {
 
 	DescribeTable("writes a decodable PNG, creating directories",
 		func(base *Fit) {
-			path := filepath.Join(GinkgoT().TempDir(), "benchmark", "regression-cpuMean.png")
+			path := filepath.Join(GinkgoT().TempDir(), "benchmark", "regression-cpuSeconds.png")
 			Expect(PlotCurve(path, "cpu", "loaders", "cores", xs, ys, fit, base)).To(Succeed())
 			f, err := os.Open(path)
 			Expect(err).ToNot(HaveOccurred())
@@ -50,17 +50,17 @@ var _ = Describe("PlotCurve", func() {
 var _ = Describe("PlotCurves", func() {
 	It("plots every fitted metric with the baseline overlay", func() {
 		rungs := []RungResult{
-			{Loaders: 10, Resources: ResourceStats{MeanCores: 1, MeanBytes: 100}, TimeToConsumeMs: 1000},
-			{Loaders: 20, Resources: ResourceStats{MeanCores: 2, MeanBytes: 210}, TimeToConsumeMs: 2100},
-			{Loaders: 30, Resources: ResourceStats{MeanCores: 3.1, MeanBytes: 300}, TimeToConsumeMs: 2900},
+			{Loaders: 10, Resources: ResourceStats{MeanBytes: 100}, CPUSeconds: 100, TimeToConsumeMs: 1000},
+			{Loaders: 20, Resources: ResourceStats{MeanBytes: 210}, CPUSeconds: 200, TimeToConsumeMs: 2100},
+			{Loaders: 30, Resources: ResourceStats{MeanBytes: 300}, CPUSeconds: 310, TimeToConsumeMs: 2900},
 		}
 		fits, errs := FitCurves(rungs)
 		Expect(errs).To(BeEmpty())
 		dir := GinkgoT().TempDir()
-		paths, perrs := PlotCurves(dir, "regression", rungs, fits, map[string]Fit{CurveCPUMean: fits[CurveCPUMean]})
+		paths, perrs := PlotCurves(dir, "regression", rungs, fits, map[string]Fit{CurveCPUSeconds: fits[CurveCPUSeconds]})
 		Expect(perrs).To(BeEmpty())
 		Expect(paths).To(ConsistOf(
-			PlotPath(dir, "regression", CurveCPUMean),
+			PlotPath(dir, "regression", CurveCPUSeconds),
 			PlotPath(dir, "regression", CurveMemMean),
 			PlotPath(dir, "regression", CurveTimeToConsume),
 		))

@@ -46,13 +46,16 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 			Seed:           cfg.Seed,
 			ClusterVersion: support.ClusterVersion(),
 			Ceiling:        ceiling,
+			SweepOrderSeed: cfg.OrderSeed,
 		}
 
 		// Run every loader count, persisting after each, and record assertion
 		// failures instead of failing inline: one bad N must neither discard the
 		// measured results nor skip the remaining loader counts.
 		var failures []string
-		for _, n := range cfg.Loaders {
+		order := support.SweepOrder(cfg.Loaders, cfg.OrderSeed)
+		fmt.Fprintf(GinkgoWriter, "sweep order %v (replay with BENCHMARK_ORDER_SEED=%d)\n", order, cfg.OrderSeed)
+		for _, n := range order {
 			rung := runRung(n, ceiling, cfg, doc)
 			fmt.Fprintln(GinkgoWriter, support.FormatRung(rung))
 			result.Rungs = append(result.Rungs, rung)
@@ -94,6 +97,10 @@ func runRung(n, total int, cfg support.Config, doc support.PayloadConfigDoc) sup
 	Expect(support.WaitForMetrics(af.Fetch, metricsWaitTimeout)).To(Succeed(),
 		"collector metrics never became available; loaders were not started")
 
+	// Total collector CPU is the counter delta from here (collector idle,
+	// loaders gated) until the receiver has drained, so work the collector
+	// does after the emission window is counted.
+	cpu := support.StartCPUCounter(fw.Namespace, fw.Pod.Name, constants.CollectorName)
 	Expect(support.ReleaseLoaders(fw, specs...)).To(Succeed())
 	released := time.Now()
 	sampler := support.NewSampler(cfg.SampleInterval, af.Fetch).WithSource(af.Source)
@@ -126,6 +133,10 @@ func runRung(n, total int, cfg support.Config, doc support.PayloadConfigDoc) sup
 	}
 	received, err := support.WaitForDrain(countFn, cfg.SettleDuration, fw.GetMaxReadDuration())
 	Expect(err).ToNot(HaveOccurred())
+	cpuSeconds, cpuErr := cpu.SecondsUntil(time.Now(), support.CPUCounterTimeout)
+	if cpuErr != nil {
+		fmt.Fprintf(GinkgoWriter, "WARNING: total collector cpu unavailable (%v); cpuSeconds recorded as n/a\n", cpuErr)
+	}
 
 	return support.RungResult{
 		Loaders:       n,
@@ -138,6 +149,7 @@ func runRung(n, total int, cfg support.Config, doc support.PayloadConfigDoc) sup
 		Resources:     stats,
 
 		TimeToConsumeMs: timeToConsume,
+		CPUSeconds:      cpuSeconds,
 		Node:            fw.Pod.Spec.NodeName,
 	}
 }

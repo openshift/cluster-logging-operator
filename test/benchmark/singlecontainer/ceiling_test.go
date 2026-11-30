@@ -89,6 +89,10 @@ func runRung(idx, rate int, cfg support.Config, doc support.PayloadConfigDoc) ru
 	Expect(support.WaitForMetrics(af.Fetch, metricsWaitTimeout)).To(Succeed(),
 		"collector metrics never became available; the loader was not started")
 
+	// Total collector CPU is the counter delta from here (collector idle,
+	// loaders gated) until the receiver has drained, so work the collector
+	// does after the emission window is counted.
+	cpu := support.StartCPUCounter(fw.Namespace, fw.Pod.Name, constants.CollectorName)
 	Expect(support.ReleaseLoaders(fw, loader)).To(Succeed())
 	released := time.Now()
 	sampler := support.NewSampler(cfg.SampleInterval, af.Fetch).WithSource(af.Source)
@@ -116,6 +120,10 @@ func runRung(idx, rate int, cfg support.Config, doc support.PayloadConfigDoc) ru
 	}
 	received, err := support.WaitForDrain(countFn, cfg.SettleDuration, fw.GetMaxReadDuration())
 	Expect(err).ToNot(HaveOccurred())
+	cpuSeconds, cpuErr := cpu.SecondsUntil(time.Now(), support.CPUCounterTimeout)
+	if cpuErr != nil {
+		fmt.Fprintf(GinkgoWriter, "WARNING: total collector cpu unavailable (%v); cpuSeconds recorded as n/a\n", cpuErr)
+	}
 
 	out := rungOutcome{rung: support.RungResult{
 		Loaders:       1,
@@ -128,6 +136,7 @@ func runRung(idx, rate int, cfg support.Config, doc support.PayloadConfigDoc) ru
 		Resources:     stats,
 
 		TimeToConsumeMs: timeToConsume,
+		CPUSeconds:      cpuSeconds,
 		Node:            fw.Pod.Spec.NodeName,
 	}}
 	if idx == 0 {

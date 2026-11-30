@@ -18,6 +18,7 @@ var benchmarkEnvVars = []string{
 	"BENCHMARK_MAX_LOSS_RATIO",
 	"BENCHMARK_LOADERS",
 	"BENCHMARK_CEILING",
+	"BENCHMARK_ORDER_SEED",
 	"BENCHMARK_SEED",
 	"BENCHMARK_LOAD_CLIENT_IMAGE",
 	"ARTIFACT_DIR",
@@ -65,6 +66,20 @@ var _ = Describe("LoadConfig", func() {
 		Expect(cfg.LoadClientImage).To(Equal("quay.io/openshift-logging/cluster-logging-load-client:latest"))
 		Expect(filepath.IsAbs(cfg.ArtifactDir)).To(BeTrue(), "ArtifactDir: want absolute path, got %q", cfg.ArtifactDir)
 		Expect(cfg.ArtifactDir).To(HaveSuffix(string(filepath.Separator) + "test-output"))
+		Expect(cfg.OrderSeed).ToNot(BeZero(), "OrderSeed: want a fresh non-zero seed when unset")
+	})
+
+	It("replays a sweep order from BENCHMARK_ORDER_SEED", func() {
+		setEnv("BENCHMARK_ORDER_SEED", "1764531600123456789")
+		cfg, err := LoadConfig()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cfg.OrderSeed).To(BeEquivalentTo(1764531600123456789))
+	})
+
+	It("rejects an invalid BENCHMARK_ORDER_SEED", func() {
+		setEnv("BENCHMARK_ORDER_SEED", "soon")
+		_, err := LoadConfig()
+		Expect(err).To(MatchError(ContainSubstring("BENCHMARK_ORDER_SEED")))
 	})
 
 	It("honors overrides from the environment", func() {

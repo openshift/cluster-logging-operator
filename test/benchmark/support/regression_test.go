@@ -90,39 +90,44 @@ var _ = Describe("FitTheilSen", func() {
 })
 
 var _ = Describe("MedianFixedRung", func() {
-	It("takes medians, skips unreached drains and keeps the worst loss", func() {
+	It("takes medians, skips unreached drains and unmeasured cpu, and keeps the worst loss", func() {
 		reps := []RungResult{
-			{Resources: ResourceStats{MeanCores: 0.3, MeanBytes: 300}, TimeToConsumeMs: 1000, LossRatio: 0},
-			{Resources: ResourceStats{MeanCores: 0.1, MeanBytes: 100}, TimeToConsumeMs: TimeToConsumeUnreached, LossRatio: 0.02},
-			{Resources: ResourceStats{MeanCores: 0.2, MeanBytes: 200}, TimeToConsumeMs: 3000, LossRatio: 0},
+			{Resources: ResourceStats{MeanCores: 0.3, MeanBytes: 300}, CPUSeconds: 30, TimeToConsumeMs: 1000, LossRatio: 0},
+			{Resources: ResourceStats{MeanCores: 0.1, MeanBytes: 100}, CPUSeconds: CPUSecondsUnavailable, TimeToConsumeMs: TimeToConsumeUnreached, LossRatio: 0.02},
+			{Resources: ResourceStats{MeanCores: 0.2, MeanBytes: 200}, CPUSeconds: 20, TimeToConsumeMs: 3000, LossRatio: 0},
 		}
 		f := MedianFixedRung(1000, reps)
 		Expect(f.Rate).To(Equal(1000))
 		Expect(f.Reps).To(Equal(3))
 		Expect(f.MeanCores).To(Equal(0.2))
 		Expect(f.MeanBytes).To(Equal(200.0))
+		Expect(f.CPUSeconds).To(Equal(25.0))
 		Expect(f.TimeToConsumeMs).To(BeEquivalentTo(2000))
 		Expect(f.LossRatio).To(Equal(0.02))
 		Expect(f.Repetitions).To(HaveLen(3))
 	})
 
 	It("reports unreached when no repetition drained", func() {
-		f := MedianFixedRung(1000, []RungResult{{TimeToConsumeMs: TimeToConsumeUnreached}})
+		f := MedianFixedRung(1000, []RungResult{{TimeToConsumeMs: TimeToConsumeUnreached, CPUSeconds: CPUSecondsUnavailable}})
 		Expect(f.TimeToConsumeMs).To(Equal(TimeToConsumeUnreached))
+		Expect(f.CPUSeconds).To(Equal(CPUSecondsUnavailable))
 	})
 })
 
 var _ = Describe("CurvePoints and FitCurves", func() {
 	rungs := []RungResult{
-		{Loaders: 10, Resources: ResourceStats{MeanCores: 1, MeanBytes: 100}, TimeToConsumeMs: 1000},
-		{Loaders: 20, Resources: ResourceStats{MeanCores: 2, MeanBytes: 200}, TimeToConsumeMs: TimeToConsumeUnreached},
-		{Loaders: 30, Resources: ResourceStats{MeanCores: 3, MeanBytes: 300}, TimeToConsumeMs: 3000},
+		{Loaders: 10, Resources: ResourceStats{MeanBytes: 100}, CPUSeconds: 100, TimeToConsumeMs: 1000},
+		{Loaders: 20, Resources: ResourceStats{MeanBytes: 200}, CPUSeconds: CPUSecondsUnavailable, TimeToConsumeMs: TimeToConsumeUnreached},
+		{Loaders: 30, Resources: ResourceStats{MeanBytes: 300}, CPUSeconds: 300, TimeToConsumeMs: 3000},
 	}
 
-	It("extracts per-metric points, skipping unreached drains", func() {
-		xs, ys := CurvePoints(rungs, CurveCPUMean)
+	It("extracts per-metric points, skipping unreached drains and unmeasured cpu", func() {
+		xs, ys := CurvePoints(rungs, CurveCPUSeconds)
+		Expect(xs).To(Equal([]float64{10, 30}))
+		Expect(ys).To(Equal([]float64{100, 300}))
+		xs, ys = CurvePoints(rungs, CurveMemMean)
 		Expect(xs).To(Equal([]float64{10, 20, 30}))
-		Expect(ys).To(Equal([]float64{1, 2, 3}))
+		Expect(ys).To(Equal([]float64{100, 200, 300}))
 		xs, ys = CurvePoints(rungs, CurveTimeToConsume)
 		Expect(xs).To(Equal([]float64{10, 30}))
 		Expect(ys).To(Equal([]float64{1000, 3000}))
@@ -133,8 +138,8 @@ var _ = Describe("CurvePoints and FitCurves", func() {
 	It("fits every metric and reports unfittable ones", func() {
 		fits, errs := FitCurves(rungs)
 		Expect(errs).To(BeEmpty())
-		Expect(fits).To(HaveKey(CurveCPUMean))
-		Expect(fits[CurveCPUMean].Slope).To(BeNumerically("~", 0.1, 1e-12))
+		Expect(fits).To(HaveKey(CurveCPUSeconds))
+		Expect(fits[CurveCPUSeconds].Slope).To(BeNumerically("~", 10, 1e-12))
 		Expect(fits[CurveMemMean].Slope).To(BeNumerically("~", 10, 1e-12))
 		Expect(fits[CurveTimeToConsume].Slope).To(BeNumerically("~", 100, 1e-12))
 
@@ -155,10 +160,12 @@ var _ = Describe("Baseline", func() {
 			RunDuration:      "2m0s",
 			Ceiling:          8000,
 			LoaderCounts:     []int{10, 20},
-			FixedRung: FixedRung{Rate: 1000, Reps: 3, MeanCores: 0.2, MeanBytes: 1 << 26, TimeToConsumeMs: 121000,
+			SweepOrderSeed:   42,
+			SweepOrder:       []int{20, 10},
+			FixedRung: FixedRung{Rate: 1000, Reps: 3, MeanCores: 0.2, MeanBytes: 1 << 26, CPUSeconds: 9.5, TimeToConsumeMs: 121000,
 				Repetitions: []RungResult{{Loaders: 1, Rate: 1000, TimeToConsumeMs: 121000, Node: "node-a"}}},
 			Curves: map[string]Fit{
-				CurveCPUMean: {Slope: 0.01, Intercept: 0.5, ResidualStd: 0.02, N: 2, Points: []Point{{10, 0.6}, {20, 0.7}}},
+				CurveCPUSeconds: {Slope: 0.01, Intercept: 180, ResidualStd: 0.5, N: 2, Points: []Point{{10, 180.1}, {20, 180.2}}},
 			},
 			Horizontal: []RungResult{{Loaders: 10, Rate: 8000}, {Loaders: 20, Rate: 8000}},
 		}
@@ -171,7 +178,7 @@ var _ = Describe("Baseline", func() {
 
 		data, err := os.ReadFile(path)
 		Expect(err).ToNot(HaveOccurred())
-		for _, key := range []string{`"fixedRung"`, `"curves"`, `"cpuMean"`, `"residualStd"`, `"producedByCommit"`, `"timeToConsumeMs"`, `"node"`, `"clusterVersion"`} {
+		for _, key := range []string{`"fixedRung"`, `"curves"`, `"cpuSeconds"`, `"sweepOrderSeed"`, `"sweepOrder"`, `"residualStd"`, `"producedByCommit"`, `"timeToConsumeMs"`, `"node"`, `"clusterVersion"`} {
 			Expect(string(data)).To(ContainSubstring(key))
 		}
 	})
@@ -188,11 +195,11 @@ var _ = Describe("Baseline", func() {
 })
 
 var _ = Describe("CompareFixed", func() {
-	base := FixedRung{Rate: 1000, MeanCores: 1.0, MeanBytes: 1000}
+	base := FixedRung{Rate: 1000, CPUSeconds: 1.0, MeanBytes: 1000}
 
-	DescribeTable("gates cpu and memory at baseline x (1 + tol)",
-		func(cores, bytes float64, wantFailures int, wantSubstr string) {
-			got := CompareFixed(base, FixedRung{Rate: 1000, MeanCores: cores, MeanBytes: bytes}, 0.15)
+	DescribeTable("gates total cpu and memory at baseline x (1 + tol)",
+		func(cpuSec, bytes float64, wantFailures int, wantSubstr string) {
+			got := CompareFixed(base, FixedRung{Rate: 1000, CPUSeconds: cpuSec, MeanBytes: bytes}, 0.15)
 			Expect(got).To(HaveLen(wantFailures), "failures: %v", got)
 			if wantSubstr != "" {
 				Expect(strings.Join(got, "\n")).To(ContainSubstring(wantSubstr))
@@ -201,19 +208,25 @@ var _ = Describe("CompareFixed", func() {
 		Entry("equal passes", 1.0, 1000.0, 0, ""),
 		Entry("at the limit passes", 1.15, 1149.0, 0, ""),
 		Entry("improvement passes", 0.5, 500.0, 0, ""),
-		Entry("cpu over fails", 1.16, 1000.0, 1, "meanCores"),
+		Entry("cpu over fails", 1.16, 1000.0, 1, "cpuSeconds"),
 		Entry("memory over fails", 1.0, 1151.0, 1, "meanBytes"),
 		Entry("both over fail", 2.0, 2000.0, 2, ""),
 	)
 
 	It("fails on any loss", func() {
-		got := CompareFixed(base, FixedRung{Rate: 1000, MeanCores: 1, MeanBytes: 1000, LossRatio: 0.0001}, 0.15)
+		got := CompareFixed(base, FixedRung{Rate: 1000, CPUSeconds: 1, MeanBytes: 1000, LossRatio: 0.0001}, 0.15)
 		Expect(got).To(HaveLen(1))
 		Expect(got[0]).To(ContainSubstring("zero loss"))
 	})
 
+	It("fails when total cpu was not measured in any repetition", func() {
+		got := CompareFixed(base, FixedRung{Rate: 1000, CPUSeconds: CPUSecondsUnavailable, MeanBytes: 1000}, 0.15)
+		Expect(got).To(HaveLen(1))
+		Expect(got[0]).To(ContainSubstring("not measured"))
+	})
+
 	It("fails on a non-positive baseline value", func() {
-		got := CompareFixed(FixedRung{MeanCores: 0, MeanBytes: 1000}, FixedRung{MeanCores: 0, MeanBytes: 1000}, 0.15)
+		got := CompareFixed(FixedRung{CPUSeconds: 0, MeanBytes: 1000}, FixedRung{CPUSeconds: 0, MeanBytes: 1000}, 0.15)
 		Expect(got).To(HaveLen(1))
 		Expect(got[0]).To(ContainSubstring("regenerate"))
 	})
@@ -224,7 +237,7 @@ var _ = Describe("CompareCurve", func() {
 
 	DescribeTable("slope and residual-variance boundaries",
 		func(cur Fit, wantFailures, wantWarnings int) {
-			f, w := CompareCurve("cpuMean", base, cur, 0.25, 3)
+			f, w := CompareCurve(CurveCPUSeconds, base, cur, 0.25, 3)
 			Expect(f).To(HaveLen(wantFailures), "failures: %v", f)
 			Expect(w).To(HaveLen(wantWarnings), "warnings: %v", w)
 		},
@@ -300,21 +313,21 @@ var _ = Describe("CompareCurve noise floors", func() {
 	})
 
 	It("uses the baseline residual spread when it exceeds the resolution", func() {
-		// cpuMean resolution 0.005 cores; residualStd 0.07 dominates:
-		// floor = 0.07/70 = 0.001 cores per loader over a zero baseline slope.
-		base := Fit{Slope: 0, Intercept: 1, ResidualStd: 0.07, N: 8, Points: flat}
-		f, _ := CompareCurve(CurveCPUMean, base, Fit{Slope: 0.001, Intercept: 1, ResidualStd: 0.07, N: 8}, 0.25, 3)
+		// cpuSeconds resolution 1 CPU-s; residualStd 7 dominates:
+		// floor = 7/70 = 0.1 CPU-s per loader over a zero baseline slope.
+		base := Fit{Slope: 0, Intercept: 180, ResidualStd: 7, N: 8, Points: flat}
+		f, _ := CompareCurve(CurveCPUSeconds, base, Fit{Slope: 0.1, Intercept: 180, ResidualStd: 7, N: 8}, 0.25, 3)
 		Expect(f).To(BeEmpty())
-		f, _ = CompareCurve(CurveCPUMean, base, Fit{Slope: 0.00101, Intercept: 1, ResidualStd: 0.07, N: 8}, 0.25, 3)
+		f, _ = CompareCurve(CurveCPUSeconds, base, Fit{Slope: 0.101, Intercept: 180, ResidualStd: 7, N: 8}, 0.25, 3)
 		Expect(f).To(HaveLen(1))
 	})
 
-	It("applies the cpuMean resolution floors to a noise-free baseline", func() {
-		base := Fit{Slope: 0, Intercept: 1, ResidualStd: 0, N: 8, Points: flat}
-		// slope floor 0.005/70, variance floor 0.005^2
-		f, _ := CompareCurve(CurveCPUMean, base, Fit{Slope: 0.00007, Intercept: 1, ResidualStd: 0.005, N: 8}, 0.25, 3)
+	It("applies the cpuSeconds resolution floors to a noise-free baseline", func() {
+		base := Fit{Slope: 0, Intercept: 180, ResidualStd: 0, N: 8, Points: flat}
+		// slope floor 1/70 CPU-s per loader, variance floor 1^2
+		f, _ := CompareCurve(CurveCPUSeconds, base, Fit{Slope: 0.014, Intercept: 180, ResidualStd: 1, N: 8}, 0.25, 3)
 		Expect(f).To(BeEmpty())
-		f, _ = CompareCurve(CurveCPUMean, base, Fit{Slope: 0.00008, Intercept: 1, ResidualStd: 0.0051, N: 8}, 0.25, 3)
+		f, _ = CompareCurve(CurveCPUSeconds, base, Fit{Slope: 0.015, Intercept: 180, ResidualStd: 1.01, N: 8}, 0.25, 3)
 		Expect(f).To(HaveLen(2))
 	})
 
@@ -331,11 +344,11 @@ var _ = Describe("CompareCurve noise floors", func() {
 
 var _ = Describe("CompareBaselines", func() {
 	curves := map[string]Fit{
-		CurveCPUMean:       {Slope: 1, Intercept: 10, ResidualStd: 1, N: 3},
+		CurveCPUSeconds:    {Slope: 1, Intercept: 10, ResidualStd: 1, N: 3},
 		CurveMemMean:       {Slope: 1, Intercept: 10, ResidualStd: 1, N: 3},
 		CurveTimeToConsume: {Slope: 1, Intercept: 10, ResidualStd: 1, N: 3},
 	}
-	base := Baseline{FixedRung: FixedRung{Rate: 1000, MeanCores: 1, MeanBytes: 1}, Curves: curves}
+	base := Baseline{FixedRung: FixedRung{Rate: 1000, CPUSeconds: 1, MeanBytes: 1}, Curves: curves}
 
 	It("passes an identical run", func() {
 		got := base
@@ -347,14 +360,14 @@ var _ = Describe("CompareBaselines", func() {
 
 	It("fails on horizontal loss, a missing curve and a fixed-rung regression", func() {
 		got := Baseline{
-			FixedRung:  FixedRung{Rate: 1000, MeanCores: 2, MeanBytes: 1},
-			Curves:     map[string]Fit{CurveCPUMean: curves[CurveCPUMean], CurveMemMean: curves[CurveMemMean]},
+			FixedRung:  FixedRung{Rate: 1000, CPUSeconds: 2, MeanBytes: 1},
+			Curves:     map[string]Fit{CurveCPUSeconds: curves[CurveCPUSeconds], CurveMemMean: curves[CurveMemMean]},
 			Horizontal: []RungResult{{Loaders: 40, Rate: 8000, LossRatio: 0.001, SentEstimated: true}},
 		}
 		f, _ := CompareBaselines(base, got, 0.15, 0.25, 3)
 		joined := strings.Join(f, "\n")
 		Expect(f).To(HaveLen(3), joined)
-		Expect(joined).To(ContainSubstring("meanCores"))
+		Expect(joined).To(ContainSubstring("cpuSeconds"))
 		Expect(joined).To(ContainSubstring("timeToConsumeMs: no curve"))
 		Expect(joined).To(ContainSubstring("40 loaders"))
 		Expect(joined).To(ContainSubstring("sent estimated"))
@@ -362,7 +375,7 @@ var _ = Describe("CompareBaselines", func() {
 
 	It("warns when the baseline lacks a curve", func() {
 		b := base
-		b.Curves = map[string]Fit{CurveCPUMean: curves[CurveCPUMean]}
+		b.Curves = map[string]Fit{CurveCPUSeconds: curves[CurveCPUSeconds]}
 		f, w := CompareBaselines(b, base, 0.15, 0.25, 3)
 		Expect(f).To(BeEmpty())
 		Expect(w).To(HaveLen(2))
@@ -371,10 +384,10 @@ var _ = Describe("CompareBaselines", func() {
 
 var _ = Describe("ComparisonReport", func() {
 	It("names provenance and every metric", func() {
-		b := Baseline{Node: "node-a", ProducedByCommit: "abc123", FixedRung: FixedRung{Rate: 1000, MeanCores: 1}}
-		out := ComparisonReport(b, Baseline{Node: "node-b", FixedRung: FixedRung{Rate: 1000, MeanCores: 1.5}})
-		for _, want := range []string{"commit=abc123", "node=node-a", "node=node-b", "fixed@1000 median meanCores", "+50.0%",
-			"cpuMean slope", "memMean residualVar", "timeToConsumeMs intercept"} {
+		b := Baseline{Node: "node-a", ProducedByCommit: "abc123", FixedRung: FixedRung{Rate: 1000, CPUSeconds: 1}}
+		out := ComparisonReport(b, Baseline{Node: "node-b", FixedRung: FixedRung{Rate: 1000, CPUSeconds: 1.5}})
+		for _, want := range []string{"commit=abc123", "node=node-a", "node=node-b", "fixed@1000 median cpuSeconds", "+50.0%",
+			"cpuSeconds slope", "memMean residualVar", "timeToConsumeMs intercept"} {
 			Expect(out).To(ContainSubstring(want))
 		}
 	})

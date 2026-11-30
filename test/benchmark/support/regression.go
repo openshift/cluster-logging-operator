@@ -16,13 +16,17 @@ import (
 // Curve metric names: the keys of Baseline.Curves and the <metric> part of
 // plot file names.
 const (
-	CurveCPUMean       = "cpuMean"
+	// CurveCPUSeconds is the collector's total CPU per rung, from loader
+	// release until the receiver drained. It replaces mean cores over the
+	// emission window, which drops whenever the collector lags and part of
+	// its work lands after the window.
+	CurveCPUSeconds    = "cpuSeconds"
 	CurveMemMean       = "memMean"
 	CurveTimeToConsume = "timeToConsumeMs"
 )
 
 // CurveMetrics lists the fitted metrics in report order.
-var CurveMetrics = []string{CurveCPUMean, CurveMemMean, CurveTimeToConsume}
+var CurveMetrics = []string{CurveCPUSeconds, CurveMemMean, CurveTimeToConsume}
 
 var (
 	// ErrTooFewPoints is returned by FitTheilSen for fewer than two points.
@@ -132,6 +136,10 @@ type FixedRung struct {
 	// collector CPU (cores) and memory (bytes).
 	MeanCores float64 `json:"meanCores"`
 	MeanBytes float64 `json:"meanBytes"`
+	// CPUSeconds is the median total collector CPU over repetitions that
+	// measured it; CPUSecondsUnavailable when none did. The gate compares it,
+	// not MeanCores.
+	CPUSeconds float64 `json:"cpuSeconds"`
 	// TimeToConsumeMs is the median over repetitions that fully drained; -1
 	// when none did.
 	TimeToConsumeMs int64 `json:"timeToConsumeMs"`
@@ -143,11 +151,14 @@ type FixedRung struct {
 
 // MedianFixedRung reduces repeated rungs to a FixedRung.
 func MedianFixedRung(rate int, reps []RungResult) FixedRung {
-	f := FixedRung{Rate: rate, Reps: len(reps), TimeToConsumeMs: -1, Repetitions: reps}
-	var cores, bytes, ttc []float64
+	f := FixedRung{Rate: rate, Reps: len(reps), TimeToConsumeMs: -1, CPUSeconds: CPUSecondsUnavailable, Repetitions: reps}
+	var cores, bytes, ttc, cpuSec []float64
 	for _, r := range reps {
 		cores = append(cores, r.Resources.MeanCores)
 		bytes = append(bytes, r.Resources.MeanBytes)
+		if r.CPUSeconds >= 0 {
+			cpuSec = append(cpuSec, r.CPUSeconds)
+		}
 		if r.TimeToConsumeMs >= 0 {
 			ttc = append(ttc, float64(r.TimeToConsumeMs))
 		}
@@ -155,6 +166,9 @@ func MedianFixedRung(rate int, reps []RungResult) FixedRung {
 	}
 	f.MeanCores = median(cores)
 	f.MeanBytes = median(bytes)
+	if len(cpuSec) > 0 {
+		f.CPUSeconds = median(cpuSec)
+	}
 	if len(ttc) > 0 {
 		f.TimeToConsumeMs = int64(math.Round(median(ttc)))
 	}
@@ -162,14 +176,17 @@ func MedianFixedRung(rate int, reps []RungResult) FixedRung {
 }
 
 // CurvePoints extracts (loaders, metric) points from rungs. Rungs whose
-// timeToConsumeMs is negative (never fully drained) are skipped for that
-// metric. An unknown metric yields no points.
+// timeToConsumeMs or cpuSeconds is negative (never fully drained, or counter
+// unreadable) are skipped for that metric. An unknown metric yields no points.
 func CurvePoints(rungs []RungResult, metric string) (xs, ys []float64) {
 	for _, r := range rungs {
 		var y float64
 		switch metric {
-		case CurveCPUMean:
-			y = r.Resources.MeanCores
+		case CurveCPUSeconds:
+			if r.CPUSeconds < 0 {
+				continue
+			}
+			y = r.CPUSeconds
 		case CurveMemMean:
 			y = r.Resources.MeanBytes
 		case CurveTimeToConsume:
@@ -215,10 +232,15 @@ type Baseline struct {
 	// RunDuration is the per-rung emission window, as a Go duration string.
 	RunDuration string `json:"runDuration"`
 	// Ceiling is the aggregate rate (lps) the horizontal sweep divides.
-	Ceiling      int            `json:"ceiling"`
-	LoaderCounts []int          `json:"loaderCounts"`
-	FixedRung    FixedRung      `json:"fixedRung"`
-	Curves       map[string]Fit `json:"curves"`
+	Ceiling      int   `json:"ceiling"`
+	LoaderCounts []int `json:"loaderCounts"`
+	// SweepOrderSeed and SweepOrder record the shuffled order the sweep ran
+	// in (replay with BENCHMARK_ORDER_SEED). Horizontal is stored sorted by
+	// loader count for readable diffs.
+	SweepOrderSeed int64          `json:"sweepOrderSeed"`
+	SweepOrder     []int          `json:"sweepOrder"`
+	FixedRung      FixedRung      `json:"fixedRung"`
+	Curves         map[string]Fit `json:"curves"`
 	// Horizontal holds the raw sweep rungs the curves were fitted from.
 	Horizontal []RungResult `json:"horizontal,omitempty"`
 }
@@ -269,7 +291,11 @@ func CompareFixed(baseline, measured FixedRung, tol float64) []string {
 				name, got*scale, unit, base*scale, unit, (got/base-1)*100, tol*100, limit*scale, unit))
 		}
 	}
-	check("meanCores", " cores", 1, baseline.MeanCores, measured.MeanCores)
+	if measured.CPUSeconds < 0 {
+		failures = append(failures, fmt.Sprintf("fixed rung cpuSeconds: not measured in any repetition (cpu counter unreadable); check metrics access"))
+	} else {
+		check("cpuSeconds", " CPU-s", 1, baseline.CPUSeconds, measured.CPUSeconds)
+	}
 	check("meanBytes", " MiB", 1.0/(1<<20), baseline.MeanBytes, measured.MeanBytes)
 	if measured.LossRatio > 0 {
 		failures = append(failures, fmt.Sprintf("fixed rung at %d lps: loss %.4f%% (worst repetition); zero loss is required",
@@ -279,12 +305,12 @@ func CompareFixed(baseline, measured FixedRung, tol float64) []string {
 }
 
 // CurveResolution is the smallest meaningful change per metric, in the
-// metric's own units: about one thanos rate-noise step of CPU (0.005 cores),
+// metric's own units: 1 CPU-second of total CPU (about 0.5% of a 14k lps rung),
 // 1 MiB of memory, and one 1s poll of time-to-consume (1000 ms). It is the
 // noise floor CompareCurve applies when the baseline's own residual spread is
 // smaller (including zero). Unknown metrics have no resolution floor.
 var CurveResolution = map[string]float64{
-	CurveCPUMean:       0.005,
+	CurveCPUSeconds:    1,
 	CurveMemMean:       1 << 20,
 	CurveTimeToConsume: 1000,
 }
@@ -416,7 +442,7 @@ func ComparisonReport(base, got Baseline) string {
 		fmt.Fprintf(tw, "%s\t%.4g\t%.4g\t%s\n", name, b, c, change)
 	}
 	bf, gf := base.FixedRung, got.FixedRung
-	row(fmt.Sprintf("fixed@%d median meanCores", bf.Rate), bf.MeanCores, gf.MeanCores)
+	row(fmt.Sprintf("fixed@%d median cpuSeconds", bf.Rate), bf.CPUSeconds, gf.CPUSeconds)
 	row(fmt.Sprintf("fixed@%d median meanMiB", bf.Rate), bf.MeanBytes/(1<<20), gf.MeanBytes/(1<<20))
 	row(fmt.Sprintf("fixed@%d median timeToConsumeMs", bf.Rate), float64(bf.TimeToConsumeMs), float64(gf.TimeToConsumeMs))
 	row(fmt.Sprintf("fixed@%d worst loss", bf.Rate), bf.LossRatio, gf.LossRatio)

@@ -40,6 +40,10 @@ type RungResult struct {
 	// receiver's unique-sequence count reached Sent; TimeToConsumeUnreached
 	// (-1) when it never did within the drain timeout.
 	TimeToConsumeMs int64 `json:"timeToConsumeMs"`
+	// CPUSeconds is the collector's total CPU use from loader release until
+	// the receiver finished draining, from the cAdvisor counter delta.
+	// CPUSecondsUnavailable (-1) when the counter could not be read.
+	CPUSeconds float64 `json:"cpuSeconds"`
 	// Node is the node the collector pod ran on, when known.
 	Node string `json:"node,omitempty"`
 }
@@ -52,6 +56,9 @@ type SuiteResult struct {
 	ClusterVersion string       `json:"clusterVersion"`
 	Rungs          []RungResult `json:"rungs"`
 	Ceiling        int          `json:"ceiling"`
+	// SweepOrderSeed seeds the loader-count order of a horizontal sweep
+	// (replay with BENCHMARK_ORDER_SEED); zero for suites without a sweep.
+	SweepOrderSeed int64 `json:"sweepOrderSeed,omitempty"`
 }
 
 // ComputeLossRatio returns the fraction of sent records that were not received
@@ -132,11 +139,19 @@ func FormatRung(r RungResult) string {
 	if r.SentEstimated {
 		est = " (ESTIMATED)"
 	}
-	return fmt.Sprintf("rung loaders=%d rate=%d sent=%d%s received=%d loss=%.4f cpu(mean/peak)=%.3f/%.3f mem(mean/peak MiB)=%.1f/%.1f samples=%d source=%s consume=%s",
+	return fmt.Sprintf("rung loaders=%d rate=%d sent=%d%s received=%d loss=%.4f cpu(mean/peak)=%.3f/%.3f cpu_s=%s mem(mean/peak MiB)=%.1f/%.1f samples=%d source=%s consume=%s",
 		r.Loaders, r.Rate, r.Sent, est, r.Received, r.LossRatio,
-		r.Resources.MeanCores, r.Resources.PeakCores,
+		r.Resources.MeanCores, r.Resources.PeakCores, formatCPUSeconds(r.CPUSeconds),
 		r.Resources.MeanBytes/(1<<20), r.Resources.PeakBytes/(1<<20),
 		r.Resources.Samples, r.Resources.Source, formatConsume(r.TimeToConsumeMs))
+}
+
+// formatCPUSeconds renders a CPUSeconds value, or "n/a" when unavailable.
+func formatCPUSeconds(s float64) string {
+	if s < 0 {
+		return "n/a"
+	}
+	return fmt.Sprintf("%.1f", s)
 }
 
 // formatConsume renders a TimeToConsumeMs value in seconds, or "unreached".
@@ -152,7 +167,7 @@ func formatConsume(ms int64) string {
 func (r SuiteResult) Summary() string {
 	var sb strings.Builder
 	tw := tabwriter.NewWriter(&sb, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "Loaders\tRate\tSent\tReceived\tThroughput\tLoss%\tCPU mean\tCPU peak\tMem mean (MiB)\tMem peak (MiB)\tConsume")
+	fmt.Fprintln(tw, "Loaders\tRate\tSent\tReceived\tThroughput\tLoss%\tCPU mean\tCPU peak\tCPU-s\tMem mean (MiB)\tMem peak (MiB)\tConsume")
 	for _, rung := range r.Rungs {
 		var markers []string
 		if rung.Rate == r.Ceiling {
@@ -162,10 +177,10 @@ func (r SuiteResult) Summary() string {
 			markers = append(markers, "(sent estimated)")
 		}
 		marker := strings.Join(markers, " ")
-		fmt.Fprintf(tw, "%d\t%d\t%d\t%d\t%.1f\t%.2f\t%.3f\t%.3f\t%.1f\t%.1f\t%s\t%s\n",
+		fmt.Fprintf(tw, "%d\t%d\t%d\t%d\t%.1f\t%.2f\t%.3f\t%.3f\t%s\t%.1f\t%.1f\t%s\t%s\n",
 			rung.Loaders, rung.Rate, rung.Sent, rung.Received, rung.Throughput,
 			rung.LossRatio*100,
-			rung.Resources.MeanCores, rung.Resources.PeakCores,
+			rung.Resources.MeanCores, rung.Resources.PeakCores, formatCPUSeconds(rung.CPUSeconds),
 			rung.Resources.MeanBytes/(1<<20), rung.Resources.PeakBytes/(1<<20),
 			formatConsume(rung.TimeToConsumeMs), marker)
 	}

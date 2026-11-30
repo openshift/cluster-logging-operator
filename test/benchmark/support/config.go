@@ -35,6 +35,10 @@ type Config struct {
 	ArtifactDir string
 	// Seed seeds deterministic payload generation.
 	Seed int64
+	// OrderSeed seeds the shuffled loader-count order of horizontal sweeps
+	// (BENCHMARK_ORDER_SEED). When unset a fresh seed is drawn per run; the
+	// suites log and record it so a run can be replayed.
+	OrderSeed int64
 	// LoadClientImage is the cluster-logging-load-client image run by the
 	// loader containers (BENCHMARK_LOAD_CLIENT_IMAGE).
 	LoadClientImage string
@@ -81,6 +85,7 @@ func LoadConfig() (Config, error) {
 		MaxLossRatio:    0.01,
 		Loaders:         append([]int(nil), DefaultLoaders...),
 		Seed:            1,
+		OrderSeed:       NewOrderSeed(),
 		LoadClientImage: DefaultLoadClientImage,
 		ArtifactDir:     defaultArtifactDir(),
 
@@ -137,6 +142,11 @@ func LoadConfig() (Config, error) {
 	if v, ok := os.LookupEnv("BENCHMARK_SEED"); ok {
 		if cfg.Seed, err = strconv.ParseInt(v, 10, 64); err != nil {
 			return Config{}, fmt.Errorf("BENCHMARK_SEED: invalid integer %q: %w", v, err)
+		}
+	}
+	if v, ok := os.LookupEnv("BENCHMARK_ORDER_SEED"); ok {
+		if cfg.OrderSeed, err = strconv.ParseInt(strings.TrimSpace(v), 10, 64); err != nil {
+			return Config{}, fmt.Errorf("BENCHMARK_ORDER_SEED: invalid integer %q: %w", v, err)
 		}
 	}
 	if v, ok := os.LookupEnv("BENCHMARK_LOAD_CLIENT_IMAGE"); ok {

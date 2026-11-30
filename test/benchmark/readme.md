@@ -52,6 +52,7 @@ your environment.
 | `BENCHMARK_LOADERS` | `10,20,30,40,50,60,70,80` | loader counts (horizontal); scales the number of log sources at constant aggregate rate, any comma list is accepted |
 | `BENCHMARK_CEILING` | unset | explicit ceiling (lps), overrides the artifact |
 | `BENCHMARK_SEED` | `1` | payload config seed |
+| `BENCHMARK_ORDER_SEED` | fresh per run | seed for the shuffled loader-count order of the horizontal and regression sweeps; set it to replay a logged run |
 | `BENCHMARK_LOAD_CLIENT_IMAGE` | `quay.io/openshift-logging/cluster-logging-load-client:latest` | loader container image (see below) |
 | `ARTIFACT_DIR` | `<repo-root>/test-output` | results root |
 
@@ -85,7 +86,7 @@ Written as JSON to `$ARTIFACT_DIR/benchmark/<suite>-results.json`
 (`singlecontainer-results.json`, `horizontal-results.json`,
 `regression-results.json`); the rung table is printed to the test output. The
 horizontal and regression suites also write one PNG per fitted metric,
-`$ARTIFACT_DIR/benchmark/<suite>-<metric>.png` (`cpuMean`, `memMean`,
+`$ARTIFACT_DIR/benchmark/<suite>-<metric>.png` (`cpuSeconds`, `memMean`,
 `timeToConsumeMs` against loader count). A plot that cannot be drawn is logged
 as a warning; it never fails a run.
 
@@ -96,6 +97,17 @@ emission window, so it measures end-to-end consumption under backlog. A rung
 whose receiver never reaches the sent count (loss, or an estimated `sent`)
 records `-1` (`unreached` in the table); such a rung waits out that timeout
 before the usual settle check runs.
+
+Every rung also records `cpuSeconds`: the collector's total CPU from loader
+release until the receiver has drained. It is the growth of the cAdvisor
+`container_cpu_usage_seconds_total` counter between a reading taken just before
+release (retried for up to 2m, while the loaders are still gated) and the
+first scrape after the drain. A rung whose counter cannot be read records `-1`
+(`n/a` in the table) and is left out of the `cpuSeconds` fit. This is the CPU
+figure the gate uses. The mean and peak cores sampled over the emission window
+are still recorded, but they under-count whenever the collector lags: work
+done after the loaders stop is never sampled, so the window mean falls as
+`timeToConsumeMs` grows, even though total work is unchanged.
 
 Each rung waits until collector metrics are available (up to 3m after deploy)
 before releasing the loaders, and samples CPU/memory over the emission window
@@ -121,11 +133,18 @@ Each run measures:
 
 1. **Fixed rung**: one loader at `BENCHMARK_REGRESSION_RATE`, repeated
    `BENCHMARK_REGRESSION_REPS` times on a fresh deploy each time; the medians of
-   `meanCores`, `meanBytes` and `timeToConsumeMs` describe per-event cost.
-2. **Horizontal sweep**: the ceiling divided across each loader count, with a
-   Theil–Sen line (median of pairwise slopes; residual spread measured around
-   that line) fitted per metric (`cpuMean`, `memMean`, `timeToConsumeMs`)
-   against loader count. These lines describe per-source cost and stability.
+   `cpuSeconds`, `meanBytes` and `timeToConsumeMs` describe per-event cost.
+2. **Horizontal sweep**: the ceiling divided across each loader count, run in a
+   shuffled order, with a Theil–Sen line (median of pairwise slopes; residual
+   spread measured around that line) fitted per metric (`cpuSeconds`,
+   `memMean`, `timeToConsumeMs`) against loader count. These lines describe
+   per-source cost and stability.
+
+The sweep order is shuffled because running loader counts in increasing order
+ties loader count to elapsed time: anything that changes on the cluster during
+the hour-long run would fit as slope. Shuffled, it shows up as scatter around
+the line instead. The order and its seed are logged, recorded in the artifact
+(`sweepOrderSeed`, `sweepOrder`) and replayable with `BENCHMARK_ORDER_SEED`.
 
 ### Gate mode (default)
 
@@ -136,9 +155,11 @@ The baseline must exist; if it does not, the suite fails and names the
 regenerate command. The run measures exactly what the baseline measured: its
 fixed rate, ceiling, loader counts, seed and run duration. A `BENCHMARK_*`
 setting that disagrees with the baseline is ignored, and the suite logs a
-warning saying so. The run fails when:
+warning saying so. The sweep order is the exception: each gate run draws its
+own shuffled order (or replays `BENCHMARK_ORDER_SEED`), since the order is not
+part of what is compared. The run fails when:
 
-- the median fixed-rung `meanCores` or `meanBytes` exceeds the baseline by more
+- the median fixed-rung `cpuSeconds` or `meanBytes` exceeds the baseline by more
   than `BENCHMARK_REGRESSION_TOLERANCE` (improvements never fail);
 - a curve's slope exceeds the larger of
   `slope_base + |slope_base| x BENCHMARK_REGRESSION_SLOPE_TOLERANCE` (that is,
@@ -154,7 +175,7 @@ change at all. `timeToConsumeMs` is the typical case: at constant aggregate
 load it is roughly flat across N and quantized to 1s polls, so its baseline
 slope and residual spread are close to zero, and a purely relative limit would
 collapse to zero. `sigma` is the larger of the baseline curve's `residualStd`
-and the metric's resolution. The resolution is 0.005 cores for `cpuMean`,
+and the metric's resolution. The resolution is 1 CPU-second for `cpuSeconds`,
 1 MiB for `memMean` and 1000 ms for `timeToConsumeMs` (`CurveResolution` and
 `SlopeNoiseK` in `support/regression.go`). The slope floor therefore lets the
 fitted line rise by one noise unit across the swept loader range. Residual

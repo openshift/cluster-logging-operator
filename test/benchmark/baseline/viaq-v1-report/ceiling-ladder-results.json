@@ -1,6 +1,6 @@
 {
   "suite": "singlecontainer",
-  "timestamp": "2026-11-30T11:44:54.677504416-05:00",
+  "timestamp": "2026-12-01T08:23:19.812989331-05:00",
   "seed": 1,
   "clusterVersion": "4.22.22",
   "rungs": [
@@ -13,15 +13,16 @@
       "throughput": 1000,
       "lossRatio": 0,
       "resources": {
-        "samples": 4,
-        "meanCores": 0.07350000000000001,
-        "peakCores": 0.079,
-        "meanBytes": 253231104,
-        "peakBytes": 272629760,
+        "samples": 5,
+        "meanCores": 0.09997315723122512,
+        "peakCores": 0.179,
+        "meanBytes": 199564492.8,
+        "peakBytes": 211812352,
         "source": "oc-adm-top"
       },
-      "timeToConsumeMs": 133124,
-      "node": "ip-10-0-1-159.ec2.internal"
+      "timeToConsumeMs": 139913,
+      "cpuSeconds": 11.26084,
+      "node": "ip-10-0-1-87.ec2.internal"
     },
     {
       "loaders": 1,
@@ -33,14 +34,15 @@
       "lossRatio": 0,
       "resources": {
         "samples": 5,
-        "meanCores": 0.16567372860671853,
-        "peakCores": 0.179,
-        "meanBytes": 237542604.8,
-        "peakBytes": 253431808,
+        "meanCores": 0.1378,
+        "peakCores": 0.176,
+        "meanBytes": 206359756.8,
+        "peakBytes": 243269632,
         "source": "oc-adm-top"
       },
-      "timeToConsumeMs": 143751,
-      "node": "ip-10-0-1-52.ec2.internal"
+      "timeToConsumeMs": 169639,
+      "cpuSeconds": 21.244331000000003,
+      "node": "ip-10-0-1-154.ec2.internal"
     },
     {
       "loaders": 1,
@@ -51,15 +53,16 @@
       "throughput": 4000,
       "lossRatio": 0,
       "resources": {
-        "samples": 4,
-        "meanCores": 0.47575,
-        "peakCores": 0.643,
-        "meanBytes": 402391040,
-        "peakBytes": 486539264,
+        "samples": 7,
+        "meanCores": 0.3654600668631917,
+        "peakCores": 0.598,
+        "meanBytes": 294438034.28571427,
+        "peakBytes": 385888256,
         "source": "oc-adm-top"
       },
-      "timeToConsumeMs": 132388,
-      "node": "ip-10-0-1-159.ec2.internal"
+      "timeToConsumeMs": 144555,
+      "cpuSeconds": 57.32288,
+      "node": "ip-10-0-1-87.ec2.internal"
     },
     {
       "loaders": 1,
@@ -70,15 +73,16 @@
       "throughput": 8000,
       "lossRatio": 0,
       "resources": {
-        "samples": 6,
-        "meanCores": 0.7065089898147884,
-        "peakCores": 1.069,
-        "meanBytes": 334017877.3333333,
-        "peakBytes": 466616320,
+        "samples": 5,
+        "meanCores": 0.6887126659230908,
+        "peakCores": 1.053,
+        "meanBytes": 378005913.6,
+        "peakBytes": 460308480,
         "source": "oc-adm-top"
       },
-      "timeToConsumeMs": 179704,
-      "node": "ip-10-0-1-52.ec2.internal"
+      "timeToConsumeMs": 136701,
+      "cpuSeconds": -1,
+      "node": "ip-10-0-1-154.ec2.internal"
     },
     {
       "loaders": 1,
@@ -89,15 +93,16 @@
       "throughput": 10000,
       "lossRatio": 0,
       "resources": {
-        "samples": 4,
-        "meanCores": 1.038,
-        "peakCores": 1.35,
-        "meanBytes": 411041792,
-        "peakBytes": 467664896,
+        "samples": 5,
+        "meanCores": 1.0794000000000001,
+        "peakCores": 1.718,
+        "meanBytes": 459695718.4,
+        "peakBytes": 521142272,
         "source": "oc-adm-top"
       },
-      "timeToConsumeMs": 135947,
-      "node": "ip-10-0-1-159.ec2.internal"
+      "timeToConsumeMs": 170668,
+      "cpuSeconds": 147.381325,
+      "node": "ip-10-0-1-87.ec2.internal"
     },
     {
       "loaders": 1,
@@ -108,54 +113,57 @@
       "throughput": 12000,
       "lossRatio": 0,
       "resources": {
-        "samples": 5,
-        "meanCores": 1.1762000000000001,
-        "peakCores": 1.661,
-        "meanBytes": 467874611.2,
-        "peakBytes": 532676608,
+        "samples": 4,
+        "meanCores": 1.3697500000000002,
+        "peakCores": 1.488,
+        "meanBytes": 517996544,
+        "peakBytes": 551550976,
         "source": "oc-adm-top"
       },
-      "timeToConsumeMs": 173967,
-      "node": "ip-10-0-1-52.ec2.internal"
+      "timeToConsumeMs": 139684,
+      "cpuSeconds": 158.09964,
+      "node": "ip-10-0-1-154.ec2.internal"
     },
     {
       "loaders": 1,
       "rate": 14000,
       "sent": 1680000,
       "sentEstimated": false,
-      "received": 1671737,
-      "throughput": 13931.141666666666,
-      "lossRatio": 0.004918452380952381,
+      "received": 1631139,
+      "throughput": 13592.825,
+      "lossRatio": 0.029083928571428573,
       "resources": {
-        "samples": 7,
-        "meanCores": 0.8173493458775349,
-        "peakCores": 1.945,
-        "meanBytes": 458505654.85714287,
-        "peakBytes": 695205888,
-        "source": "prometheus"
+        "samples": 8,
+        "meanCores": 1.0946310361751324,
+        "peakCores": 2.247,
+        "meanBytes": 533406208,
+        "peakBytes": 682622976,
+        "source": "oc-adm-top"
       },
       "timeToConsumeMs": -1,
-      "node": "ip-10-0-1-159.ec2.internal"
+      "cpuSeconds": 204.471835,
+      "node": "ip-10-0-1-87.ec2.internal"
     },
     {
       "loaders": 1,
       "rate": 16000,
       "sent": 1920000,
       "sentEstimated": false,
-      "received": 1837701,
-      "throughput": 15314.175,
-      "lossRatio": 0.0428640625,
+      "received": 1851848,
+      "throughput": 15432.066666666668,
+      "lossRatio": 0.03549583333333333,
       "resources": {
         "samples": 4,
-        "meanCores": 1.44875,
-        "peakCores": 2.082,
-        "meanBytes": 577241088,
-        "peakBytes": 686817280,
+        "meanCores": 1.899,
+        "peakCores": 2.095,
+        "meanBytes": 666894336,
+        "peakBytes": 735051776,
         "source": "oc-adm-top"
       },
       "timeToConsumeMs": -1,
-      "node": "ip-10-0-1-52.ec2.internal"
+      "cpuSeconds": 207.538589,
+      "node": "ip-10-0-1-154.ec2.internal"
     }
   ],
-  "ceiling": 14000
+  "ceiling": 12000
 }

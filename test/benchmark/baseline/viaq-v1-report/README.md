@@ -1,46 +1,58 @@
 # viaq v1 baseline report
 
-Review artifacts for `../viaq-v1.json`. Measured 2026-11-30 on OpenShift
-4.22.22, across both m7i.xlarge workers (`ip-10-0-1-52`, `ip-10-0-1-159`),
-with the Go cluster-logging-load-client. Pacing was exact on every rung.
-
-This baseline predates the `cpuSeconds` metric and the shuffled sweep order.
-The CPU plot below shows the old window-averaged `cpuMean`. The gate on this
-branch expects `cpuSeconds` curves, so the baseline must be regenerated before
-the gate can run.
+Review artifacts for `../viaq-v1.json`. Measured 2026-12-01 on a fresh
+OpenShift 4.22.22 cluster with two m7i.xlarge workers (`ip-10-0-1-87`,
+`ip-10-0-1-154`), with rungs running in parallel, one per node. The loader was
+the Go cluster-logging-load-client built from load-client PR #48. Pacing was
+exact on every rung.
 
 | File | What it is |
 |---|---|
-| `ceiling-ladder-results.json` | single-container ladder that set the ceiling |
+| `ceiling-ladder-results.json` | single-container ladder that set the 12,000 lps ceiling |
 | `horizontal-sweep-results.json` | a separate 10–80 loader sweep at the ceiling |
 | `regression-*.png` | Theil–Sen fits from the regenerate run that wrote `viaq-v1.json` |
 
 ## Ceiling ladder (single loader)
 
-| Rate (lps) | Sent | Received | Loss | CPU mean (cores) | Mem mean (MiB) |
-|---|---|---|---|---|---|
-| 1,000 | 120,000 | 120,000 | 0% | 0.074 | 242 |
-| 2,000 | 240,000 | 240,000 | 0% | 0.166 | 227 |
-| 4,000 | 480,000 | 480,000 | 0% | 0.476 | 384 |
-| 8,000 | 960,000 | 960,000 | 0% | 0.707 | 319 |
-| 10,000 | 1,200,000 | 1,200,000 | 0% | 1.038 | 392 |
-| 12,000 | 1,440,000 | 1,440,000 | 0% | 1.176 | 446 |
-| 14,000 | 1,680,000 | 1,671,737 | 0.49% | 0.817 | 437 |
-| 16,000 | 1,920,000 | 1,837,701 | 4.29% | 1.449 | 550 |
+The ladder ran in waves of two rates, one per node.
 
-Ceiling: **14,000 lps**, the highest rung under the 1% loss threshold. The
-interim sh-loader baseline reported at least 16k. That was an artifact: the sh
-loader delivered only about 14.4k at its 16k rung.
+| Rate (lps) | Node | Sent | Received | Loss | CPU-seconds | Mem mean (MiB) |
+|---|---|---|---|---|---|---|
+| 1,000 | -87 | 120,000 | 120,000 | 0% | 11.3 | 190 |
+| 2,000 | -154 | 240,000 | 240,000 | 0% | 21.2 | 197 |
+| 4,000 | -87 | 480,000 | 480,000 | 0% | 57.3 | 281 |
+| 8,000 | -154 | 960,000 | 960,000 | 0% | n/a | 360 |
+| 10,000 | -87 | 1,200,000 | 1,200,000 | 0% | 147.4 | 438 |
+| 12,000 | -154 | 1,440,000 | 1,440,000 | 0% | 158.1 | 494 |
+| 14,000 | -87 | 1,680,000 | 1,631,139 | 2.91% | 204.5 | 509 |
+| 16,000 | -154 | 1,920,000 | 1,851,848 | 3.55% | 207.5 | 636 |
 
-## Horizontal sweeps (14,000 lps total, 10–80 loaders)
+Ceiling: **12,000 lps**, the highest rate below the first rate over 1% loss.
+The previous cluster held 14,000 lps at 0.49% loss. See the caveats: on this
+cluster 12k ran on the faster node and 14k on the slower one.
 
-Both sweeps had zero loss at every loader count, with 1,680,000 sent per rung.
-The plots show the regenerate run that wrote `viaq-v1.json`. Each point is one
-rung, and the line is the Theil–Sen fit stored in the baseline.
+## Regenerate run (the committed baseline)
 
-### Collector CPU (mean)
+Fixed rung, 1,000 lps, 3 repetitions: no loss, median **10.3 CPU-seconds**,
+median time-to-consume 134 s.
 
-![Collector CPU mean vs loaders](regression-cpuMean.png)
+Sweep at 12,000 lps total, in shuffled order
+(`BENCHMARK_ORDER_SEED=1796139606593413835`): no loss at any loader count.
+
+| Loaders | Node | CPU-seconds | Mem mean (MiB) | Time to consume |
+|---|---|---|---|---|
+| 10 | -87 | n/a | 548 | 140.8 s |
+| 20 | -87 | 178.3 | 643 | 146.3 s |
+| 30 | -154 | n/a | 484 | 168.5 s |
+| 40 | -87 | 180.2 | 462 | 175.2 s |
+| 50 | -154 | 162.1 | 436 | 248.7 s |
+| 60 | -87 | 181.1 | 504 | 268.8 s |
+| 70 | -154 | n/a | 450 | 206.5 s |
+| 80 | -154 | 164.6 | 359 | 420.1 s |
+
+### Collector CPU (total per rung)
+
+![Collector CPU-seconds vs loaders](regression-cpuSeconds.png)
 
 ### Collector memory (mean)
 
@@ -50,20 +62,36 @@ rung, and the line is the Theil–Sen fit stored in the baseline.
 
 ![Time to consume vs loaders](regression-timeToConsumeMs.png)
 
-## Caveat: the curve slopes are partly run drift
+## Caveats
 
-Rungs run in increasing loader order. That ties loader count to elapsed time,
-so anything that drifts during a run shows up as slope.
+**The two nodes run at different clock speeds.** Both are m7i.xlarge with the
+same Xeon Platinum 8488C, but `-154` ran at about 3.65 GHz and `-87` at about
+3.20 GHz (AWS host turbo). The collector does the same work on both, and the
+slower node needs about 13% more CPU-seconds for it: at 12,000 lps, ~180 on
+`-87` and ~162 on `-154`. Multiplying by clock speed brings the two within
+0.5% of each other.
 
-- In the regenerate run, CPU mean falls from 1.25 to 0.81 cores
-  (slope -0.0065 cores per loader), and time-to-consume rises from 172 s to
-  246 s.
-- In the separate sweep, at the same configuration, CPU shows no trend: 0.66
-  to 1.08 cores, scattered.
+**The CPU curve's slope comes from that offset, not from loader count.**
+Three sweep rungs have no CPU-seconds (Thanos timed out from the test
+workstation when the rung started), so the curve has 5 points. The three on
+the slow node happen to be low loader counts (20, 40, 60) and the two on the
+fast node high ones (50, 80). That makes the fitted slope -0.09 CPU-seconds
+per loader. The points sit in two clusters, one per node.
 
-So the committed slopes come from one run and include its drift. They are not
-a stable per-source cost. Before the gate is trusted, regenerate with the
-rungs in shuffled order, or take the median of several sweeps.
+**The ceiling may partly reflect node speed.** Parallel ladder waves put
+adjacent rates on different nodes: 12k on the fast node, 14k on the slow one.
 
-The y-axis tick labels on the memory plot round to one significant figure
-(4.5e8 shows as `5e+08`). The plotted points are correct.
+**Time-to-consume varies widely**, from 141 s to 420 s. The 80-loader rung
+came within 0.1 s of the receiver's limit (the 120 s emission window plus a
+5-minute drain wait).
+
+Planned fixes, not in this baseline:
+
+1. Gate on CPU-seconds × clock speed, sampling the clock in each rung's pod.
+2. Give each node its own ladder and use the lowest per-node ceiling.
+3. Read CPU-seconds from Prometheus history after each rung, so a Thanos
+   timeout delays the measurement instead of losing it.
+
+Until then, compare gate runs against this baseline with care: a gate run on
+nodes with different clock speeds will see CPU differences of this size that
+are not regressions.

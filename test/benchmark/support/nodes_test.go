@@ -190,3 +190,44 @@ var _ = Describe("RunOnNodes", func() {
 		Expect(errs[2]).To(MatchError(ContainSubstring("2 job(s) not run")))
 	})
 })
+
+var _ = Describe("ForEachNode", func() {
+	nodes := []Node{{Name: "a", Hostname: "a"}, {Name: "b", Hostname: "b"}, {Name: "c", Hostname: "c"}}
+
+	It("runs the function exactly once on every node, concurrently", func() {
+		var mu sync.Mutex
+		ran := map[string]int{}
+		active, peak := 0, 0
+		errs := ForEachNode(nodes, func(node Node) {
+			mu.Lock()
+			ran[node.Name]++
+			active++
+			peak = max(peak, active)
+			mu.Unlock()
+			time.Sleep(20 * time.Millisecond)
+			mu.Lock()
+			active--
+			mu.Unlock()
+		})
+		Expect(errs).To(BeEmpty())
+		Expect(ran).To(Equal(map[string]int{"a": 1, "b": 1, "c": 1}))
+		Expect(peak).To(Equal(3))
+	})
+
+	It("reports a node whose function panics without stopping the others", func() {
+		var mu sync.Mutex
+		var done []string
+		errs := ForEachNode(nodes, func(node Node) {
+			if node.Name == "b" {
+				panic("ladder failed")
+			}
+			mu.Lock()
+			done = append(done, node.Name)
+			mu.Unlock()
+		})
+		Expect(errs).To(HaveLen(1))
+		Expect(errs[0]).To(MatchError(And(ContainSubstring("node b"), ContainSubstring("ladder failed"))))
+		sort.Strings(done)
+		Expect(done).To(Equal([]string{"a", "c"}))
+	})
+})

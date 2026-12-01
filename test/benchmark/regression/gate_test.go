@@ -258,6 +258,17 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 			horizontal = append(horizontal, *r)
 		}
 	}
+
+	// Retry CPU reads that failed during the run (thanos timeouts from the
+	// test host); the data is history, so it is usually there by now.
+	for _, err := range append(support.ResolveMissingCPU(reps, support.CPUResolveTimeout, collectorCPUHistory),
+		support.ResolveMissingCPU(horizontal, support.CPUResolveTimeout, collectorCPUHistory)...) {
+		fmt.Fprintf(GinkgoWriter, "WARNING: %v; that rung is left out of the cpu curve\n", err)
+	}
+	result.Rungs = append(append([]support.RungResult(nil), reps...), horizontal...)
+	if path, err := result.Write(cfg.ArtifactDir); err != nil {
+		fmt.Fprintf(GinkgoWriter, "WARNING: rewriting %s: %v\n", path, err)
+	}
 	fmt.Fprintf(GinkgoWriter, "%s\n", result.Summary())
 
 	// Stored by loader count so baseline diffs line up; SweepOrder keeps the
@@ -292,6 +303,12 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 		Curves:           fits,
 		Horizontal:       horizontal,
 	}, failures
+}
+
+// collectorCPUHistory reads a rung collector's CPU counter from Prometheus
+// history.
+func collectorCPUHistory(namespace, pod string) support.CPUHistory {
+	return support.PrometheusCPUHistory(namespace, pod, constants.CollectorName)
 }
 
 // resolveNodes picks the nodes rungs run on (BENCHMARK_NODES, or every
@@ -346,16 +363,14 @@ func runRung(n, total int, runDuration time.Duration, cfg support.Config, doc su
 	Expect(support.WaitForMetrics(af.Fetch, metricsWaitTimeout)).To(Succeed(),
 		"collector metrics never became available; loaders were not started")
 
-	// Total collector CPU is the counter delta from here (collector idle,
-	// loaders gated) until the receiver has drained, so work the collector
-	// does after the emission window is counted.
-	cpu := support.StartCPUCounter(fw.Namespace, fw.Pod.Name, constants.CollectorName)
 	Expect(support.ReleaseLoaders(fw, specs...)).To(Succeed())
 	released := time.Now()
 	sampler := support.NewSampler(cfg.SampleInterval, af.Fetch).WithSource(af.Source)
 	sampler.Start()
 
-	time.Sleep(runDuration) // emission window
+	// Emission window. The node's clock speed is sampled throughout, so CPU
+	// can be compared across nodes running at different turbo frequencies.
+	cpuMHz := support.SampleCPUMHz(support.CPUMHzReader(fw), runDuration, support.CPUMHzSampleInterval)
 
 	sent, anyEstimated := 0, false
 	for _, spec := range specs {
@@ -382,9 +397,21 @@ func runRung(n, total int, runDuration time.Duration, cfg support.Config, doc su
 	}
 	received, err := support.WaitForDrain(countFn, cfg.SettleDuration, fw.GetMaxReadDuration())
 	Expect(err).ToNot(HaveOccurred())
-	cpuSeconds, cpuErr := cpu.SecondsUntil(time.Now(), support.CPUCounterTimeout)
+	// Total collector CPU from loader release until the receiver had every
+	// record (or, after loss, until it settled), read from Prometheus
+	// history. A read that fails here is retried at the end of the suite.
+	drained := time.Now()
+	if timeToConsume >= 0 {
+		drained = released.Add(time.Duration(timeToConsume) * time.Millisecond)
+	}
+	cpuSeconds, cpuErr := support.MeasureCPUSeconds(
+		support.PrometheusCPUHistory(fw.Namespace, fw.Pod.Name, constants.CollectorName),
+		released, drained, support.CPUResolveTimeout)
 	if cpuErr != nil {
-		fmt.Fprintf(GinkgoWriter, "WARNING: total collector cpu unavailable (%v); cpuSeconds recorded as n/a\n", cpuErr)
+		fmt.Fprintf(GinkgoWriter, "WARNING: total collector cpu not resolved yet (%v); will retry at the end of the suite\n", cpuErr)
+	}
+	if cpuMHz < 0 {
+		fmt.Fprintf(GinkgoWriter, "WARNING: node clock speed unreadable; cpuGigacycles recorded as n/a\n")
 	}
 
 	return support.RungResult{
@@ -398,6 +425,12 @@ func runRung(n, total int, runDuration time.Duration, cfg support.Config, doc su
 		Resources:       stats,
 		TimeToConsumeMs: timeToConsume,
 		CPUSeconds:      cpuSeconds,
+		CPUMHz:          cpuMHz,
+		CPUGigacycles:   support.Gigacycles(cpuSeconds, cpuMHz),
+		Namespace:       fw.Namespace,
+		Pod:             fw.Pod.Name,
+		ReleasedAt:      released,
+		DrainedAt:       drained,
 		Node:            fw.Pod.Spec.NodeName,
 	}
 }

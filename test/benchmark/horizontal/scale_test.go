@@ -92,6 +92,17 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 			failures = append(failures, err.Error())
 		}
 
+		// Retry CPU reads that failed during the run; the data is history.
+		for _, err := range support.ResolveMissingCPU(result.Rungs, support.CPUResolveTimeout,
+			func(namespace, pod string) support.CPUHistory {
+				return support.PrometheusCPUHistory(namespace, pod, constants.CollectorName)
+			}) {
+			fmt.Fprintf(GinkgoWriter, "WARNING: %v; that rung is left out of the cpu curve\n", err)
+		}
+		if _, err := result.Write(cfg.ArtifactDir); err != nil {
+			fmt.Fprintf(GinkgoWriter, "WARNING: rewriting results: %v\n", err)
+		}
+
 		fmt.Fprintf(GinkgoWriter, "%s\n", result.Summary())
 		plotCurves(cfg.ArtifactDir, result.Rungs)
 		Expect(failures).To(BeEmpty(), "horizontal rung failures:\n%s", strings.Join(failures, "\n"))
@@ -116,16 +127,14 @@ func runRung(n, total int, cfg support.Config, doc support.PayloadConfigDoc, nod
 	Expect(support.WaitForMetrics(af.Fetch, metricsWaitTimeout)).To(Succeed(),
 		"collector metrics never became available; loaders were not started")
 
-	// Total collector CPU is the counter delta from here (collector idle,
-	// loaders gated) until the receiver has drained, so work the collector
-	// does after the emission window is counted.
-	cpu := support.StartCPUCounter(fw.Namespace, fw.Pod.Name, constants.CollectorName)
 	Expect(support.ReleaseLoaders(fw, specs...)).To(Succeed())
 	released := time.Now()
 	sampler := support.NewSampler(cfg.SampleInterval, af.Fetch).WithSource(af.Source)
 	sampler.Start()
 
-	time.Sleep(cfg.RunDuration) // emission window
+	// Emission window. The node's clock speed is sampled throughout, so CPU
+	// can be compared across nodes running at different turbo frequencies.
+	cpuMHz := support.SampleCPUMHz(support.CPUMHzReader(fw), cfg.RunDuration, support.CPUMHzSampleInterval)
 
 	sent, anyEstimated := 0, false
 	for _, spec := range specs {
@@ -152,9 +161,21 @@ func runRung(n, total int, cfg support.Config, doc support.PayloadConfigDoc, nod
 	}
 	received, err := support.WaitForDrain(countFn, cfg.SettleDuration, fw.GetMaxReadDuration())
 	Expect(err).ToNot(HaveOccurred())
-	cpuSeconds, cpuErr := cpu.SecondsUntil(time.Now(), support.CPUCounterTimeout)
+	// Total collector CPU from loader release until the receiver had every
+	// record (or, after loss, until it settled), read from Prometheus
+	// history. A read that fails here is retried at the end of the suite.
+	drained := time.Now()
+	if timeToConsume >= 0 {
+		drained = released.Add(time.Duration(timeToConsume) * time.Millisecond)
+	}
+	cpuSeconds, cpuErr := support.MeasureCPUSeconds(
+		support.PrometheusCPUHistory(fw.Namespace, fw.Pod.Name, constants.CollectorName),
+		released, drained, support.CPUResolveTimeout)
 	if cpuErr != nil {
-		fmt.Fprintf(GinkgoWriter, "WARNING: total collector cpu unavailable (%v); cpuSeconds recorded as n/a\n", cpuErr)
+		fmt.Fprintf(GinkgoWriter, "WARNING: total collector cpu not resolved yet (%v); will retry at the end of the suite\n", cpuErr)
+	}
+	if cpuMHz < 0 {
+		fmt.Fprintf(GinkgoWriter, "WARNING: node clock speed unreadable; cpuGigacycles recorded as n/a\n")
 	}
 
 	return support.RungResult{
@@ -169,6 +190,12 @@ func runRung(n, total int, cfg support.Config, doc support.PayloadConfigDoc, nod
 
 		TimeToConsumeMs: timeToConsume,
 		CPUSeconds:      cpuSeconds,
+		CPUMHz:          cpuMHz,
+		CPUGigacycles:   support.Gigacycles(cpuSeconds, cpuMHz),
+		Namespace:       fw.Namespace,
+		Pod:             fw.Pod.Name,
+		ReleasedAt:      released,
+		DrainedAt:       drained,
 		Node:            fw.Pod.Spec.NodeName,
 	}
 }

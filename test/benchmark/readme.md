@@ -44,7 +44,7 @@ your environment.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BENCHMARK_RATES` | `1000,2000,4000,8000,16000` | records/sec rungs (singlecontainer) |
+| `BENCHMARK_RATES` | `1000,2000,4000,8000,10000,12000,14000,16000` | records/sec rungs (singlecontainer) |
 | `BENCHMARK_RUN_DURATION` | `2m` | emission window per rung |
 | `BENCHMARK_SETTLE_DURATION` | `15s` | receiver count must be stable this long |
 | `BENCHMARK_SAMPLE_INTERVAL` | `5s` | collector metrics sampling period |
@@ -70,10 +70,12 @@ disk or network.
   suite queues its fixed-rung repetitions, then the shuffled sweep) and each
   node takes the next rung when it is free, so which node runs which loader
   count is effectively random too.
-- **Single-container ladder**: runs in waves of one rate per node and stops
-  after the first wave containing a rung over the loss threshold. A wave can
-  measure a rate past the stop point; the ceiling ignores any rung above the
-  first failed rate.
+- **Single-container ladder**: every node climbs its own full ladder, all
+  nodes in parallel, and stops at its first rung over the loss threshold. The
+  artifact records each node's ceiling (`nodeCeilings`), and the suite's
+  `ceiling`, which the sweeps use, is the lowest of them. A ladder that mixed
+  nodes would partly measure node speed, since nodes of one instance type can
+  run at different clock speeds. This takes as long as one ladder, not 1/N.
 - A rung that fails stops its node (the node may be broken); the remaining
   nodes finish the queue, and the failure is reported.
 
@@ -124,7 +126,7 @@ Written as JSON to `$ARTIFACT_DIR/benchmark/<suite>-results.json`
 (`singlecontainer-results.json`, `horizontal-results.json`,
 `regression-results.json`); the rung table is printed to the test output. The
 horizontal and regression suites also write one PNG per fitted metric,
-`$ARTIFACT_DIR/benchmark/<suite>-<metric>.png` (`cpuSeconds`, `memMean`,
+`$ARTIFACT_DIR/benchmark/<suite>-<metric>.png` (`cpuGigacycles`, `memMean`,
 `timeToConsumeMs` against loader count). A plot that cannot be drawn is logged
 as a warning; it never fails a run.
 
@@ -136,16 +138,29 @@ whose receiver never reaches the sent count (loss, or an estimated `sent`)
 records `-1` (`unreached` in the table); such a rung waits out that timeout
 before the usual settle check runs.
 
-Every rung also records `cpuSeconds`: the collector's total CPU from loader
-release until the receiver has drained. It is the growth of the cAdvisor
-`container_cpu_usage_seconds_total` counter between a reading taken just before
-release (retried for up to 2m, while the loaders are still gated) and the
-first scrape after the drain. A rung whose counter cannot be read records `-1`
-(`n/a` in the table) and is left out of the `cpuSeconds` fit. This is the CPU
-figure the gate uses. The mean and peak cores sampled over the emission window
-are still recorded, but they under-count whenever the collector lags: work
-done after the loaders stop is never sampled, so the window mean falls as
-`timeToConsumeMs` grows, even though total work is unchanged.
+Every rung also records the collector's total CPU from loader release until
+the receiver has every record:
+
+- `cpuSeconds` is the growth of the cAdvisor `container_cpu_usage_seconds_total`
+  counter from the last scrape before release to the first scrape after the
+  drain. It is read from Prometheus history (PromQL `@` modifier), so a query
+  that fails, for example a thanos timeout from the test host, is retried for
+  up to 5m and again at the end of the suite: Prometheus keeps scraping
+  regardless, and the data is still there.
+- `cpuMHz` is the node's mean clock speed over the emission window, read from
+  `/proc/cpuinfo` in the rung's pod every 15s.
+- `cpuGigacycles` is `cpuSeconds x GHz`, the CPU work in billions of cycles.
+  **This is the CPU figure the gate uses.** Nodes of one instance type can run
+  at different turbo frequencies (two m7i.xlarge workers have measured 3.65
+  and 3.20 GHz), and the same work then costs about 13% more CPU-seconds on
+  the slower node. Gigacycles agree across such nodes.
+
+A rung whose CPU or clock speed cannot be read records `-1` (`n/a` in the
+table) and is left out of the CPU fit. The mean and peak cores sampled over
+the emission window are still recorded, but they under-count whenever the
+collector lags: work done after the loaders stop is never sampled, so the
+window mean falls as `timeToConsumeMs` grows, even though total work is
+unchanged.
 
 Each rung waits until collector metrics are available (up to 3m after deploy)
 before releasing the loaders, and samples CPU/memory over the emission window
@@ -171,10 +186,10 @@ Each run measures:
 
 1. **Fixed rung**: one loader at `BENCHMARK_REGRESSION_RATE`, repeated
    `BENCHMARK_REGRESSION_REPS` times on a fresh deploy each time; the medians of
-   `cpuSeconds`, `meanBytes` and `timeToConsumeMs` describe per-event cost.
+   `cpuGigacycles`, `meanBytes` and `timeToConsumeMs` describe per-event cost.
 2. **Horizontal sweep**: the ceiling divided across each loader count, run in a
    shuffled order, with a Theil–Sen line (median of pairwise slopes; residual
-   spread measured around that line) fitted per metric (`cpuSeconds`,
+   spread measured around that line) fitted per metric (`cpuGigacycles`,
    `memMean`, `timeToConsumeMs`) against loader count. These lines describe
    per-source cost and stability.
 
@@ -197,7 +212,7 @@ warning saying so. The sweep order is the exception: each gate run draws its
 own shuffled order (or replays `BENCHMARK_ORDER_SEED`), since the order is not
 part of what is compared. The run fails when:
 
-- the median fixed-rung `cpuSeconds` or `meanBytes` exceeds the baseline by more
+- the median fixed-rung `cpuGigacycles` or `meanBytes` exceeds the baseline by more
   than `BENCHMARK_REGRESSION_TOLERANCE` (improvements never fail);
 - a curve's slope exceeds the larger of
   `slope_base + |slope_base| x BENCHMARK_REGRESSION_SLOPE_TOLERANCE` (that is,
@@ -213,7 +228,7 @@ change at all. `timeToConsumeMs` is the typical case: at constant aggregate
 load it is roughly flat across N and quantized to 1s polls, so its baseline
 slope and residual spread are close to zero, and a purely relative limit would
 collapse to zero. `sigma` is the larger of the baseline curve's `residualStd`
-and the metric's resolution. The resolution is 1 CPU-second for `cpuSeconds`,
+and the metric's resolution. The resolution is 3.5 gigacycles for `cpuGigacycles`,
 1 MiB for `memMean` and 1000 ms for `timeToConsumeMs` (`CurveResolution` and
 `SlopeNoiseK` in `support/regression.go`). The slope floor therefore lets the
 fitted line rise by one noise unit across the swept loader range. Residual

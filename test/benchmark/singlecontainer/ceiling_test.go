@@ -3,6 +3,7 @@ package singlecontainer
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -44,52 +45,60 @@ var _ = Describe("[benchmark] viaq v1 single-container throughput ceiling", Labe
 		if err != nil {
 			Fail(fmt.Sprintf("cannot choose nodes for the rungs: %v", err))
 		}
-		fmt.Fprintf(GinkgoWriter, "ladder %v in waves of %d on: %v\n", cfg.Rates, len(nodes), support.NodeNames(nodes))
+		fmt.Fprintf(GinkgoWriter, "ladder %v on each of: %v\n", cfg.Rates, support.NodeNames(nodes))
 
-		// The ladder runs in waves of one rate per node and stops after the
-		// first wave with a rung over the loss threshold. A wave can measure
-		// a rate past the stop point; ComputeCeiling ignores rungs above the
-		// first failure, so that cannot lift the ceiling.
-		for start := 0; start < len(cfg.Rates); start += len(nodes) {
-			wave := cfg.Rates[start:min(start+len(nodes), len(cfg.Rates))]
-			outs := make([]*rungOutcome, len(wave))
-			errs := support.RunOnNodes(nodes, len(wave), func(j int, node support.Node) {
-				fmt.Fprintf(GinkgoWriter, "%d lps on %s\n", wave[j], node.Name)
-				out := runRung(start+j, wave[j], cfg, doc, node)
-				outs[j] = &out
-			})
-
-			// Persist every completed rung before asserting on any, so a failing
-			// rung never discards the results already measured.
-			for _, out := range outs {
-				if out == nil {
-					continue
-				}
-				fmt.Fprintln(GinkgoWriter, support.FormatRung(out.rung))
-				result.Rungs = append(result.Rungs, out.rung)
-			}
-			result.Ceiling = support.ComputeCeiling(result.Rungs, cfg.MaxLossRatio)
+		// Every node climbs its own full ladder, all nodes in parallel, and
+		// stops at its first rung over the loss threshold. Nodes of one
+		// instance type can run at different clock speeds, so mixing nodes in
+		// one ladder would partly measure node speed; per-node ladders give a
+		// consistent ceiling per node, and the lowest is the suite's ceiling.
+		var mu sync.Mutex
+		record := func(out rungOutcome) string {
+			mu.Lock()
+			defer mu.Unlock()
+			fmt.Fprintln(GinkgoWriter, support.FormatRung(out.rung))
+			result.Rungs = append(result.Rungs, out.rung)
+			result.NodeCeilings = support.ComputeNodeCeilings(result.Rungs, cfg.MaxLossRatio)
+			result.Ceiling = support.LowestCeiling(result.NodeCeilings)
 			path, err := result.Write(cfg.ArtifactDir)
 			Expect(err).ToNot(HaveOccurred())
-			fmt.Fprintf(GinkgoWriter, "artifact: %s\n%s\n", path, result.Summary())
-			Expect(errs).To(BeEmpty(), "rungs failed in the wave starting at %d lps", wave[0])
+			return path
+		}
+		errs := support.ForEachNode(nodes, func(node support.Node) {
+			for i, rate := range cfg.Rates {
+				fmt.Fprintf(GinkgoWriter, "%d lps on %s\n", rate, node.Name)
+				out := runRung(i, rate, cfg, doc, node)
+				// Persist the rung before asserting on it, so a failing rung
+				// never discards the results already measured.
+				path := record(out)
+				fmt.Fprintf(GinkgoWriter, "artifact: %s\n", path)
 
-			stop := false
-			for j, out := range outs {
 				rung := out.rung
 				Expect(rung.Resources.Samples).To(BeNumerically(">", 0),
-					"no resource samples collected at %d lps (source=%s); check metrics access", rung.Rate, rung.Resources.Source)
-				if start+j == 0 {
+					"no resource samples collected at %d lps on %s (source=%s); check metrics access", rate, node.Name, rung.Resources.Source)
+				if i == 0 {
 					Expect(out.levelsErr).ToNot(HaveOccurred())
-					Expect(len(out.levels)).To(BeNumerically(">=", 3), "expected at least 3 distinct levels, got %v", out.levels)
-					Expect(rung.LossRatio).To(BeZero(), "the first (baseline) rung must be lossless")
+					Expect(len(out.levels)).To(BeNumerically(">=", 3), "expected at least 3 distinct levels on %s, got %v", node.Name, out.levels)
+					Expect(rung.LossRatio).To(BeZero(), "the first (baseline) rung must be lossless on %s", node.Name)
 				}
-				stop = stop || rung.LossRatio > cfg.MaxLossRatio
+				if rung.LossRatio > cfg.MaxLossRatio {
+					return
+				}
 			}
-			if stop {
-				break
-			}
+		})
+
+		// Retry CPU reads that failed during the run; the data is history.
+		for _, err := range support.ResolveMissingCPU(result.Rungs, support.CPUResolveTimeout,
+			func(namespace, pod string) support.CPUHistory {
+				return support.PrometheusCPUHistory(namespace, pod, constants.CollectorName)
+			}) {
+			fmt.Fprintf(GinkgoWriter, "WARNING: %v\n", err)
 		}
+		path, err := result.Write(cfg.ArtifactDir)
+		Expect(err).ToNot(HaveOccurred())
+		fmt.Fprintf(GinkgoWriter, "artifact: %s\nper-node ceilings: %v (suite ceiling %d)\n%s\n",
+			path, result.NodeCeilings, result.Ceiling, result.Summary())
+		Expect(errs).To(BeEmpty(), "a node's ladder failed")
 	})
 })
 
@@ -115,16 +124,14 @@ func runRung(idx, rate int, cfg support.Config, doc support.PayloadConfigDoc, no
 	Expect(support.WaitForMetrics(af.Fetch, metricsWaitTimeout)).To(Succeed(),
 		"collector metrics never became available; the loader was not started")
 
-	// Total collector CPU is the counter delta from here (collector idle,
-	// loaders gated) until the receiver has drained, so work the collector
-	// does after the emission window is counted.
-	cpu := support.StartCPUCounter(fw.Namespace, fw.Pod.Name, constants.CollectorName)
 	Expect(support.ReleaseLoaders(fw, loader)).To(Succeed())
 	released := time.Now()
 	sampler := support.NewSampler(cfg.SampleInterval, af.Fetch).WithSource(af.Source)
 	sampler.Start()
 
-	time.Sleep(cfg.RunDuration) // emission window
+	// Emission window. The node's clock speed is sampled throughout, so CPU
+	// can be compared across nodes running at different turbo frequencies.
+	cpuMHz := support.SampleCPUMHz(support.CPUMHzReader(fw), cfg.RunDuration, support.CPUMHzSampleInterval)
 
 	sent, estimated, sentErr := support.SentCount(fw, loader)
 	if sentErr != nil {
@@ -146,9 +153,21 @@ func runRung(idx, rate int, cfg support.Config, doc support.PayloadConfigDoc, no
 	}
 	received, err := support.WaitForDrain(countFn, cfg.SettleDuration, fw.GetMaxReadDuration())
 	Expect(err).ToNot(HaveOccurred())
-	cpuSeconds, cpuErr := cpu.SecondsUntil(time.Now(), support.CPUCounterTimeout)
+	// Total collector CPU from loader release until the receiver had every
+	// record (or, after loss, until it settled), read from Prometheus
+	// history. A read that fails here is retried at the end of the suite.
+	drained := time.Now()
+	if timeToConsume >= 0 {
+		drained = released.Add(time.Duration(timeToConsume) * time.Millisecond)
+	}
+	cpuSeconds, cpuErr := support.MeasureCPUSeconds(
+		support.PrometheusCPUHistory(fw.Namespace, fw.Pod.Name, constants.CollectorName),
+		released, drained, support.CPUResolveTimeout)
 	if cpuErr != nil {
-		fmt.Fprintf(GinkgoWriter, "WARNING: total collector cpu unavailable (%v); cpuSeconds recorded as n/a\n", cpuErr)
+		fmt.Fprintf(GinkgoWriter, "WARNING: total collector cpu not resolved yet (%v); will retry at the end of the suite\n", cpuErr)
+	}
+	if cpuMHz < 0 {
+		fmt.Fprintf(GinkgoWriter, "WARNING: node clock speed unreadable; cpuGigacycles recorded as n/a\n")
 	}
 
 	out := rungOutcome{rung: support.RungResult{
@@ -163,6 +182,12 @@ func runRung(idx, rate int, cfg support.Config, doc support.PayloadConfigDoc, no
 
 		TimeToConsumeMs: timeToConsume,
 		CPUSeconds:      cpuSeconds,
+		CPUMHz:          cpuMHz,
+		CPUGigacycles:   support.Gigacycles(cpuSeconds, cpuMHz),
+		Namespace:       fw.Namespace,
+		Pod:             fw.Pod.Name,
+		ReleasedAt:      released,
+		DrainedAt:       drained,
 		Node:            fw.Pod.Spec.NodeName,
 	}}
 	if idx == 0 {

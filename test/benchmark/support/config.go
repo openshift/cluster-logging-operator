@@ -81,7 +81,7 @@ var DefaultLoaders = []int{10, 20, 30, 40, 50, 60, 70, 80}
 func LoadConfig() (Config, error) {
 	cfg := Config{
 		RunBenchmark:    os.Getenv("RUN_BENCHMARK_TESTS") == "true",
-		Rates:           []int{1000, 2000, 4000, 8000, 16000},
+		Rates:           []int{1000, 2000, 4000, 8000, 10000, 12000, 14000, 16000},
 		RunDuration:     2 * time.Minute,
 		SettleDuration:  15 * time.Second,
 		SampleInterval:  5 * time.Second,

@@ -45,6 +45,19 @@ type RungResult struct {
 	// the receiver finished draining, from the cAdvisor counter delta.
 	// CPUSecondsUnavailable (-1) when the counter could not be read.
 	CPUSeconds float64 `json:"cpuSeconds"`
+	// CPUMHz is the node's mean clock speed over the emission window, from
+	// /proc/cpuinfo; CPUMHzUnavailable (-1) when it could not be read.
+	CPUMHz float64 `json:"cpuMHz"`
+	// CPUGigacycles is CPUSeconds x GHz: the CPU work in billions of cycles,
+	// comparable across nodes running at different clock speeds.
+	// CPUSecondsUnavailable (-1) when either input is unavailable.
+	CPUGigacycles float64 `json:"cpuGigacycles"`
+	// Namespace, Pod, ReleasedAt and DrainedAt locate the rung in Prometheus
+	// history, so its CPU can be read again later if the first read failed.
+	Namespace  string    `json:"namespace,omitempty"`
+	Pod        string    `json:"pod,omitempty"`
+	ReleasedAt time.Time `json:"releasedAt"`
+	DrainedAt  time.Time `json:"drainedAt"`
 	// Node is the node the collector pod ran on, when known.
 	Node string `json:"node,omitempty"`
 }
@@ -57,6 +70,9 @@ type SuiteResult struct {
 	ClusterVersion string       `json:"clusterVersion"`
 	Rungs          []RungResult `json:"rungs"`
 	Ceiling        int          `json:"ceiling"`
+	// NodeCeilings is each node's own ladder ceiling (singlecontainer, one
+	// ladder per node); Ceiling is then the lowest of them.
+	NodeCeilings map[string]int `json:"nodeCeilings,omitempty"`
 	// SweepOrderSeed seeds the loader-count order of a horizontal sweep
 	// (replay with BENCHMARK_ORDER_SEED); zero for suites without a sweep.
 	SweepOrderSeed int64 `json:"sweepOrderSeed,omitempty"`
@@ -87,6 +103,33 @@ func ComputeCeiling(rungs []RungResult, maxLoss float64) int {
 		ceiling = r.Rate
 	}
 	return ceiling
+}
+
+// ComputeNodeCeilings computes ComputeCeiling separately over each node's
+// rungs, keyed by node name.
+func ComputeNodeCeilings(rungs []RungResult, maxLoss float64) map[string]int {
+	byNode := map[string][]RungResult{}
+	for _, r := range rungs {
+		byNode[r.Node] = append(byNode[r.Node], r)
+	}
+	out := make(map[string]int, len(byNode))
+	for node, rs := range byNode {
+		out[node] = ComputeCeiling(rs, maxLoss)
+	}
+	return out
+}
+
+// LowestCeiling is the smallest of the per-node ceilings, or 0 when there are
+// none. Using it for the sweep keeps the sweep within every node's ceiling.
+func LowestCeiling(ceilings map[string]int) int {
+	lowest := 0
+	first := true
+	for _, c := range ceilings {
+		if first || c < lowest {
+			lowest, first = c, false
+		}
+	}
+	return lowest
 }
 
 // Write stores the result as JSON at <dir>/benchmark/<Suite>-results.json,
@@ -146,9 +189,9 @@ func FormatRung(r RungResult) string {
 	if r.SentEstimated {
 		est = " (ESTIMATED)"
 	}
-	return fmt.Sprintf("rung loaders=%d rate=%d sent=%d%s received=%d loss=%.4f cpu(mean/peak)=%.3f/%.3f cpu_s=%s mem(mean/peak MiB)=%.1f/%.1f samples=%d source=%s consume=%s",
+	return fmt.Sprintf("rung loaders=%d rate=%d sent=%d%s received=%d loss=%.4f cpu(mean/peak)=%.3f/%.3f cpu_s=%s ghz=%s gcycles=%s mem(mean/peak MiB)=%.1f/%.1f samples=%d source=%s consume=%s",
 		r.Loaders, r.Rate, r.Sent, est, r.Received, r.LossRatio,
-		r.Resources.MeanCores, r.Resources.PeakCores, formatCPUSeconds(r.CPUSeconds),
+		r.Resources.MeanCores, r.Resources.PeakCores, formatCPUSeconds(r.CPUSeconds), formatGHz(r.CPUMHz), formatCPUSeconds(r.CPUGigacycles),
 		r.Resources.MeanBytes/(1<<20), r.Resources.PeakBytes/(1<<20),
 		r.Resources.Samples, r.Resources.Source, formatConsume(r.TimeToConsumeMs))
 }
@@ -159,6 +202,14 @@ func formatCPUSeconds(s float64) string {
 		return "n/a"
 	}
 	return fmt.Sprintf("%.1f", s)
+}
+
+// formatGHz renders a CPUMHz value in GHz, or "n/a" when unavailable.
+func formatGHz(mhz float64) string {
+	if mhz <= 0 {
+		return "n/a"
+	}
+	return fmt.Sprintf("%.2f", mhz/1000)
 }
 
 // formatConsume renders a TimeToConsumeMs value in seconds, or "unreached".
@@ -174,7 +225,7 @@ func formatConsume(ms int64) string {
 func (r SuiteResult) Summary() string {
 	var sb strings.Builder
 	tw := tabwriter.NewWriter(&sb, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "Loaders\tRate\tSent\tReceived\tThroughput\tLoss%\tCPU mean\tCPU peak\tCPU-s\tMem mean (MiB)\tMem peak (MiB)\tConsume")
+	fmt.Fprintln(tw, "Loaders\tRate\tSent\tReceived\tThroughput\tLoss%\tCPU mean\tCPU peak\tCPU-s\tGHz\tGcycles\tMem mean (MiB)\tMem peak (MiB)\tConsume")
 	for _, rung := range r.Rungs {
 		var markers []string
 		if rung.Rate == r.Ceiling {
@@ -184,10 +235,10 @@ func (r SuiteResult) Summary() string {
 			markers = append(markers, "(sent estimated)")
 		}
 		marker := strings.Join(markers, " ")
-		fmt.Fprintf(tw, "%d\t%d\t%d\t%d\t%.1f\t%.2f\t%.3f\t%.3f\t%s\t%.1f\t%.1f\t%s\t%s\n",
+		fmt.Fprintf(tw, "%d\t%d\t%d\t%d\t%.1f\t%.2f\t%.3f\t%.3f\t%s\t%s\t%s\t%.1f\t%.1f\t%s\t%s\n",
 			rung.Loaders, rung.Rate, rung.Sent, rung.Received, rung.Throughput,
 			rung.LossRatio*100,
-			rung.Resources.MeanCores, rung.Resources.PeakCores, formatCPUSeconds(rung.CPUSeconds),
+			rung.Resources.MeanCores, rung.Resources.PeakCores, formatCPUSeconds(rung.CPUSeconds), formatGHz(rung.CPUMHz), formatCPUSeconds(rung.CPUGigacycles),
 			rung.Resources.MeanBytes/(1<<20), rung.Resources.PeakBytes/(1<<20),
 			formatConsume(rung.TimeToConsumeMs), marker)
 	}

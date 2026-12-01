@@ -103,7 +103,7 @@ func PlotCurve(path, title, xLabel, yLabel string, xs, ys []float64, fit Fit, ba
 
 // curveLabels are the plot axis labels and titles per metric.
 var curveLabels = map[string]struct{ title, yLabel string }{
-	CurveCPUSeconds:    {"Collector CPU (total per rung) vs loaders", "CPU-seconds"},
+	CurveCPUGigacycles: {"Collector CPU work (total per rung) vs loaders", "gigacycles (CPU-seconds x GHz)"},
 	CurveMemMean:       {"Collector memory (mean) vs loaders", "bytes"},
 	CurveTimeToConsume: {"Time to consume vs loaders", "milliseconds"},
 }

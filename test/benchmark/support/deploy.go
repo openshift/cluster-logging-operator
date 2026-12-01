@@ -96,6 +96,18 @@ func DeployBenchmarkFramework(image string, doc PayloadConfigDoc, node Node, loa
 	return fw, nil
 }
 
+// CPUMHzSampleInterval is how often a rung reads the node's clock speed
+// during its emission window.
+const CPUMHzSampleInterval = 15 * time.Second
+
+// CPUMHzReader returns /proc/cpuinfo as seen from the framework pod's util
+// container. /proc/cpuinfo is not namespaced, so it shows the node's CPUs.
+func CPUMHzReader(fw *functional.CollectorFunctionalFramework) func() (string, error) {
+	return func() (string, error) {
+		return fw.RunCommand(functional.UtilContainerName, "cat", "/proc/cpuinfo")
+	}
+}
+
 // ReleaseLoaders creates the start signal once, in the first loader's
 // container; all loaders share the signal volume, so they start together.
 func ReleaseLoaders(fw *functional.CollectorFunctionalFramework, loaders ...LoaderSpec) error {

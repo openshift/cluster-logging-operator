@@ -146,6 +146,6 @@ var _ = Describe("paths", func() {
 	})
 
 	It("names plots <dir>/benchmark/<suite>-<metric>.png", func() {
-		Expect(PlotPath("/a", "regression", CurveCPUSeconds)).To(Equal("/a/benchmark/regression-cpuSeconds.png"))
+		Expect(PlotPath("/a", "regression", CurveCPUGigacycles)).To(Equal("/a/benchmark/regression-cpuGigacycles.png"))
 	})
 })

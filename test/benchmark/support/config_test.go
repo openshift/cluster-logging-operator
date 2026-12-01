@@ -56,7 +56,7 @@ var _ = Describe("LoadConfig", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(cfg.RunBenchmark).To(BeFalse(), "RunBenchmark: want false when RUN_BENCHMARK_TESTS is unset")
-		Expect(cfg.Rates).To(Equal([]int{1000, 2000, 4000, 8000, 16000}))
+		Expect(cfg.Rates).To(Equal([]int{1000, 2000, 4000, 8000, 10000, 12000, 14000, 16000}))
 		Expect(cfg.RunDuration).To(Equal(2 * time.Minute))
 		Expect(cfg.SettleDuration).To(Equal(15 * time.Second))
 		Expect(cfg.SampleInterval).To(Equal(5 * time.Second))

@@ -201,3 +201,24 @@ var _ = Describe("FormatRung", func() {
 		Expect(FormatRung(r)).To(ContainSubstring("sent=59000 (ESTIMATED)"))
 	})
 })
+
+var _ = Describe("ComputeNodeCeilings", func() {
+	It("computes each node's ceiling from its own rungs, and the lowest across nodes", func() {
+		rungs := []RungResult{
+			{Node: "fast", Rate: 12000, LossRatio: 0},
+			{Node: "fast", Rate: 14000, LossRatio: 0.005},
+			{Node: "fast", Rate: 16000, LossRatio: 0.03},
+			{Node: "slow", Rate: 12000, LossRatio: 0},
+			{Node: "slow", Rate: 14000, LossRatio: 0.029},
+		}
+		got := ComputeNodeCeilings(rungs, 0.01)
+		Expect(got).To(Equal(map[string]int{"fast": 14000, "slow": 12000}))
+		Expect(LowestCeiling(got)).To(Equal(12000))
+	})
+
+	It("returns no ceilings and a zero lowest ceiling for no rungs", func() {
+		got := ComputeNodeCeilings(nil, 0.01)
+		Expect(got).To(BeEmpty())
+		Expect(LowestCeiling(got)).To(BeZero())
+	})
+})

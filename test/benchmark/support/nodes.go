@@ -2,6 +2,7 @@ package support
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -176,10 +177,36 @@ func RunOnNodes(nodes []Node, jobs int, run func(job int, node Node)) []error {
 	return errs
 }
 
+// ForEachNode runs fn once on every node, all concurrently, and waits for
+// them all. A node whose fn panics (including a failed Gomega assertion,
+// which Ginkgo has already recorded) is reported as an error; the others run
+// to completion. The single-container suite uses it to climb one ladder per
+// node.
+func ForEachNode(nodes []Node, fn func(node Node)) []error {
+	var (
+		mu   sync.Mutex
+		errs []error
+		wg   sync.WaitGroup
+	)
+	for _, node := range nodes {
+		wg.Add(1)
+		go func(node Node) {
+			defer wg.Done()
+			if err := runRecovered(0, node, func(int, Node) { fn(node) }); err != nil {
+				mu.Lock()
+				errs = append(errs, fmt.Errorf("node %s: %w", node.Name, errors.Unwrap(err)))
+				mu.Unlock()
+			}
+		}(node)
+	}
+	wg.Wait()
+	return errs
+}
+
 func runRecovered(job int, node Node, run func(int, Node)) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("job %d on node %s failed: %v", job, node.Name, r)
+			err = fmt.Errorf("job %d on node %s failed: %w", job, node.Name, fmt.Errorf("%v", r))
 		}
 	}()
 	run(job, node)

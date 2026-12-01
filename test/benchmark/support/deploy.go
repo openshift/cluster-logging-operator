@@ -19,6 +19,12 @@ const (
 
 	// PayloadConfigMapName is the name of the ConfigMap holding the loader payload config.
 	PayloadConfigMapName = "loader-payload"
+
+	// BenchmarkNamespaceLabel marks benchmark rung namespaces (value "true"),
+	// so leftovers can be removed with `oc delete ns -l test-benchmark=true`
+	// without touching other functional tests' namespaces, which share the
+	// test-client=true label.
+	BenchmarkNamespaceLabel = "test-benchmark"
 )
 
 // drainPollInterval is how often WaitForDrain polls. Injectable for tests.
@@ -83,7 +89,7 @@ func DeployBenchmarkFramework(image string, doc PayloadConfigDoc, node Node, loa
 		return nil, fmt.Errorf("deploying benchmark framework: %w", err)
 	}
 
-	if err := oc.Literal().From("oc label namespace %s openshift.io/cluster-monitoring=true --overwrite", fw.Namespace).Output(); err != nil {
+	if err := oc.Literal().From("oc label namespace %s openshift.io/cluster-monitoring=true %s=true --overwrite", fw.Namespace, BenchmarkNamespaceLabel).Output(); err != nil {
 		fw.Cleanup()
 		return nil, fmt.Errorf("labeling namespace for monitoring: %w", err)
 	}

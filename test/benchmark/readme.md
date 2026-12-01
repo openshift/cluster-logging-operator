@@ -83,6 +83,17 @@ the benchmark's nodes: at the ceiling a rung uses most of an m7i.xlarge
 worker's CPU, so a neighbour changes time-to-consume and loss. The rung's
 `node` is recorded in every result.
 
+### Cleaning up
+
+A rung deletes its namespace when it finishes. An interrupted run can leave
+namespaces behind; remove only the benchmark's with:
+
+    oc delete ns -l test-benchmark=true
+
+Do not use `-l test-client=true` on a shared cluster: every functional test
+namespace carries that label, so it also deletes other tests' running
+namespaces.
+
 ## Loader image
 
 Each loader container runs the Go-based

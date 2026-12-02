@@ -19,6 +19,13 @@ type Config struct {
 	RunBenchmark bool
 	// Rates are the offered log rates (records/second) to sweep.
 	Rates []int
+	// RateStep and MaxRate extend the single-container ladder past Rates:
+	// a node still lossless at the last rate keeps stepping up by RateStep
+	// until it loses records or would exceed MaxRate
+	// (BENCHMARK_RATE_STEP, BENCHMARK_MAX_RATE). A zero step stops at the
+	// end of Rates.
+	RateStep int
+	MaxRate  int
 	// RunDuration is how long each rate is driven.
 	RunDuration time.Duration
 	// SettleDuration is the pause after a run before results are sampled.
@@ -82,6 +89,8 @@ func LoadConfig() (Config, error) {
 	cfg := Config{
 		RunBenchmark:    os.Getenv("RUN_BENCHMARK_TESTS") == "true",
 		Rates:           []int{1000, 2000, 4000, 8000, 10000, 12000, 14000, 16000},
+		RateStep:        2000,
+		MaxRate:         40000,
 		RunDuration:     2 * time.Minute,
 		SettleDuration:  15 * time.Second,
 		SampleInterval:  5 * time.Second,
@@ -103,6 +112,19 @@ func LoadConfig() (Config, error) {
 	var err error
 	if v, ok := os.LookupEnv("BENCHMARK_RATES"); ok {
 		if cfg.Rates, err = parseInts("BENCHMARK_RATES", v); err != nil {
+			return Config{}, err
+		}
+	}
+	if v, ok := os.LookupEnv("BENCHMARK_RATE_STEP"); ok {
+		if cfg.RateStep, err = strconv.Atoi(strings.TrimSpace(v)); err != nil {
+			return Config{}, fmt.Errorf("BENCHMARK_RATE_STEP: invalid integer %q: %w", v, err)
+		}
+		if cfg.RateStep < 0 {
+			return Config{}, fmt.Errorf("BENCHMARK_RATE_STEP: must not be negative, got %q", v)
+		}
+	}
+	if v, ok := os.LookupEnv("BENCHMARK_MAX_RATE"); ok {
+		if cfg.MaxRate, err = parsePositiveInt("BENCHMARK_MAX_RATE", v); err != nil {
 			return Config{}, err
 		}
 	}

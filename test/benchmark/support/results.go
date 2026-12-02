@@ -73,6 +73,10 @@ type SuiteResult struct {
 	// NodeCeilings is each node's own ladder ceiling (singlecontainer, one
 	// ladder per node); Ceiling is then the lowest of them.
 	NodeCeilings map[string]int `json:"nodeCeilings,omitempty"`
+	// NodeCeilingBounded records whether each node's ladder reached a rung
+	// over the loss threshold. False means the ladder ran out first
+	// (BENCHMARK_MAX_RATE), so that node's ceiling is a lower bound.
+	NodeCeilingBounded map[string]bool `json:"nodeCeilingBounded,omitempty"`
 	// SweepOrderSeed seeds the loader-count order of a horizontal sweep
 	// (replay with BENCHMARK_ORDER_SEED); zero for suites without a sweep.
 	SweepOrderSeed int64 `json:"sweepOrderSeed,omitempty"`
@@ -115,6 +119,31 @@ func ComputeNodeCeilings(rungs []RungResult, maxLoss float64) map[string]int {
 	out := make(map[string]int, len(byNode))
 	for node, rs := range byNode {
 		out[node] = ComputeCeiling(rs, maxLoss)
+	}
+	return out
+}
+
+// LadderRate returns the ladder's i-th rate: rates[i] for the configured
+// rates, then the last configured rate plus step for each further rung, as
+// long as that does not exceed maxRate. ok is false when the ladder is done.
+func LadderRate(i int, rates []int, step, maxRate int) (rate int, ok bool) {
+	if i < len(rates) {
+		return rates[i], true
+	}
+	if step <= 0 || len(rates) == 0 {
+		return 0, false
+	}
+	rate = rates[len(rates)-1] + step*(i-len(rates)+1)
+	return rate, rate <= maxRate
+}
+
+// ComputeNodeCeilingBounded records, per node, whether its ladder observed a
+// rung over maxLoss. A node without one stopped at the end of its ladder, so
+// its ceiling is only a lower bound.
+func ComputeNodeCeilingBounded(rungs []RungResult, maxLoss float64) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range rungs {
+		out[r.Node] = out[r.Node] || r.LossRatio > maxLoss
 	}
 	return out
 }

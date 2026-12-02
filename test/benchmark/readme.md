@@ -45,6 +45,8 @@ your environment.
 | Variable | Default | Meaning |
 |---|---|---|
 | `BENCHMARK_RATES` | `1000,2000,4000,8000,10000,12000,14000,16000` | records/sec rungs (singlecontainer) |
+| `BENCHMARK_RATE_STEP` | `2000` | after `BENCHMARK_RATES`, a node with no loss keeps stepping up by this much until it loses records; `0` stops at the end of the list |
+| `BENCHMARK_MAX_RATE` | `40000` | safety cap on that climb; a node that reaches it without loss reports its ceiling as a lower bound |
 | `BENCHMARK_RUN_DURATION` | `2m` | emission window per rung |
 | `BENCHMARK_SETTLE_DURATION` | `15s` | receiver count must be stable this long |
 | `BENCHMARK_SAMPLE_INTERVAL` | `5s` | collector metrics sampling period |
@@ -71,7 +73,10 @@ disk or network.
   node takes the next rung when it is free, so which node runs which loader
   count is effectively random too.
 - **Single-container ladder**: every node climbs its own full ladder, all
-  nodes in parallel, and stops at its first rung over the loss threshold. The
+  nodes in parallel, and stops at its first rung over the loss threshold.
+  Past `BENCHMARK_RATES` it keeps stepping up by `BENCHMARK_RATE_STEP` until
+  it sees that loss (or reaches `BENCHMARK_MAX_RATE`), so each ceiling is a
+  measured limit; `nodeCeilingBounded` records whether loss was observed. The
   artifact records each node's ceiling (`nodeCeilings`), and the suite's
   `ceiling`, which the sweeps use, is the lowest of them. A ladder that mixed
   nodes would partly measure node speed, since nodes of one instance type can
@@ -121,6 +126,17 @@ BENCHMARK_LOAD_CLIENT_IMAGE=image-registry.openshift-image-registry.svc:5000/ope
 ```
 
 ## Results
+
+The single-container suite also writes the ladder as a markdown table,
+`$ARTIFACT_DIR/benchmark/singlecontainer-ladder.md` (one row per rung: node,
+offered and delivered rate, loss, cores, clock, gigacycles, memory,
+time-to-consume, with each node's ceiling, first lossy rung and any loader
+shortfall marked), and three graphs with one line per node:
+`singlecontainer-ladder-loss.png` (loss against offered rate, with the loss
+threshold), `singlecontainer-ladder-throughput.png` (delivered against offered,
+with the ideal line) and `singlecontainer-ladder-cpu.png` (collector cores
+against offered rate). Together they show why each node backs off where it
+does.
 
 Written as JSON to `$ARTIFACT_DIR/benchmark/<suite>-results.json`
 (`singlecontainer-results.json`, `horizontal-results.json`,

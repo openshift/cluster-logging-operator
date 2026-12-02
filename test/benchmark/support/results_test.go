@@ -222,3 +222,38 @@ var _ = Describe("ComputeNodeCeilings", func() {
 		Expect(LowestCeiling(got)).To(BeZero())
 	})
 })
+
+var _ = Describe("LadderRate", func() {
+	rates := []int{1000, 2000, 4000}
+
+	DescribeTable("walks the configured rates, then steps past them up to the cap",
+		func(i, wantRate int, wantOK bool) {
+			rate, ok := LadderRate(i, rates, 2000, 9000)
+			Expect(ok).To(Equal(wantOK))
+			if wantOK {
+				Expect(rate).To(Equal(wantRate))
+			}
+		},
+		Entry("first configured rate", 0, 1000, true),
+		Entry("last configured rate", 2, 4000, true),
+		Entry("first step past the list", 3, 6000, true),
+		Entry("second step", 4, 8000, true),
+		Entry("past the cap", 5, 0, false),
+	)
+
+	It("stops at the end of the list when the step is zero", func() {
+		_, ok := LadderRate(3, rates, 0, 40000)
+		Expect(ok).To(BeFalse())
+	})
+})
+
+var _ = Describe("ComputeNodeCeilingBounded", func() {
+	It("records whether each node observed a rung over the loss threshold", func() {
+		rungs := []RungResult{
+			{Node: "a", Rate: 16000, LossRatio: 0},
+			{Node: "a", Rate: 18000, LossRatio: 0.02},
+			{Node: "b", Rate: 40000, LossRatio: 0},
+		}
+		Expect(ComputeNodeCeilingBounded(rungs, 0.01)).To(Equal(map[string]bool{"a": true, "b": false}))
+	})
+})

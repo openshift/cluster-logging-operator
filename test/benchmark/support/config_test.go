@@ -20,6 +20,8 @@ var benchmarkEnvVars = []string{
 	"BENCHMARK_CEILING",
 	"BENCHMARK_ORDER_SEED",
 	"BENCHMARK_NODES",
+	"BENCHMARK_RATE_STEP",
+	"BENCHMARK_MAX_RATE",
 	"BENCHMARK_SEED",
 	"BENCHMARK_LOAD_CLIENT_IMAGE",
 	"ARTIFACT_DIR",
@@ -69,7 +71,36 @@ var _ = Describe("LoadConfig", func() {
 		Expect(cfg.ArtifactDir).To(HaveSuffix(string(filepath.Separator) + "test-output"))
 		Expect(cfg.OrderSeed).ToNot(BeZero(), "OrderSeed: want a fresh non-zero seed when unset")
 		Expect(cfg.Nodes).To(BeEmpty(), "Nodes: want empty (discover workers) when unset")
+		Expect(cfg.RateStep).To(Equal(2000))
+		Expect(cfg.MaxRate).To(Equal(40000))
 	})
+
+	It("reads the ladder step and cap", func() {
+		setEnv("BENCHMARK_RATE_STEP", "4000")
+		setEnv("BENCHMARK_MAX_RATE", "60000")
+		cfg, err := LoadConfig()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cfg.RateStep).To(Equal(4000))
+		Expect(cfg.MaxRate).To(Equal(60000))
+	})
+
+	It("accepts a zero step, which stops the ladder at the end of BENCHMARK_RATES", func() {
+		setEnv("BENCHMARK_RATE_STEP", "0")
+		cfg, err := LoadConfig()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cfg.RateStep).To(BeZero())
+	})
+
+	DescribeTable("rejects an invalid ladder step or cap",
+		func(name, value string) {
+			setEnv(name, value)
+			_, err := LoadConfig()
+			Expect(err).To(MatchError(ContainSubstring(name)))
+		},
+		Entry("negative step", "BENCHMARK_RATE_STEP", "-1"),
+		Entry("non-numeric step", "BENCHMARK_RATE_STEP", "fast"),
+		Entry("zero cap", "BENCHMARK_MAX_RATE", "0"),
+	)
 
 	It("reads the node list from BENCHMARK_NODES", func() {
 		setEnv("BENCHMARK_NODES", "ip-10-0-1-52.ec2.internal, ip-10-0-1-159.ec2.internal")

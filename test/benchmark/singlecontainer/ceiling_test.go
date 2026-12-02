@@ -45,10 +45,14 @@ var _ = Describe("[benchmark] viaq v1 single-container throughput ceiling", Labe
 		if err != nil {
 			Fail(fmt.Sprintf("cannot choose nodes for the rungs: %v", err))
 		}
-		fmt.Fprintf(GinkgoWriter, "ladder %v on each of: %v\n", cfg.Rates, support.NodeNames(nodes))
+		fmt.Fprintf(GinkgoWriter, "ladder %v, then +%d lps up to %d until loss, on each of: %v\n",
+			cfg.Rates, cfg.RateStep, cfg.MaxRate, support.NodeNames(nodes))
 
 		// Every node climbs its own full ladder, all nodes in parallel, and
-		// stops at its first rung over the loss threshold. Nodes of one
+		// stops at its first rung over the loss threshold. Past the configured
+		// rates it keeps stepping up (BENCHMARK_RATE_STEP) until it sees that
+		// loss or reaches BENCHMARK_MAX_RATE, so the ceiling is a measured
+		// limit rather than the top of the list. Nodes of one
 		// instance type can run at different clock speeds, so mixing nodes in
 		// one ladder would partly measure node speed; per-node ladders give a
 		// consistent ceiling per node, and the lowest is the suite's ceiling.
@@ -59,13 +63,19 @@ var _ = Describe("[benchmark] viaq v1 single-container throughput ceiling", Labe
 			fmt.Fprintln(GinkgoWriter, support.FormatRung(out.rung))
 			result.Rungs = append(result.Rungs, out.rung)
 			result.NodeCeilings = support.ComputeNodeCeilings(result.Rungs, cfg.MaxLossRatio)
+			result.NodeCeilingBounded = support.ComputeNodeCeilingBounded(result.Rungs, cfg.MaxLossRatio)
 			result.Ceiling = support.LowestCeiling(result.NodeCeilings)
 			path, err := result.Write(cfg.ArtifactDir)
 			Expect(err).ToNot(HaveOccurred())
 			return path
 		}
 		errs := support.ForEachNode(nodes, func(node support.Node) {
-			for i, rate := range cfg.Rates {
+			for i := 0; ; i++ {
+				rate, ok := support.LadderRate(i, cfg.Rates, cfg.RateStep, cfg.MaxRate)
+				if !ok {
+					fmt.Fprintf(GinkgoWriter, "WARNING: %s lost nothing up to %d lps; its ceiling is a lower bound (raise BENCHMARK_MAX_RATE)\n", node.Name, cfg.MaxRate)
+					return
+				}
 				fmt.Fprintf(GinkgoWriter, "%d lps on %s\n", rate, node.Name)
 				out := runRung(i, rate, cfg, doc, node)
 				// Persist the rung before asserting on it, so a failing rung
@@ -96,8 +106,23 @@ var _ = Describe("[benchmark] viaq v1 single-container throughput ceiling", Labe
 		}
 		path, err := result.Write(cfg.ArtifactDir)
 		Expect(err).ToNot(HaveOccurred())
-		fmt.Fprintf(GinkgoWriter, "artifact: %s\nper-node ceilings: %v (suite ceiling %d)\n%s\n",
-			path, result.NodeCeilings, result.Ceiling, result.Summary())
+		fmt.Fprintf(GinkgoWriter, "artifact: %s\nper-node ceilings: %v (loss observed: %v; suite ceiling %d)\n%s\n",
+			path, result.NodeCeilings, result.NodeCeilingBounded, result.Ceiling, result.Summary())
+
+		// The ladder table and graphs show why each node backs off where it
+		// does: loss, delivered rate and CPU at every offered rate.
+		if table, err := support.WriteLadderTable(cfg.ArtifactDir, "singlecontainer", result.Rungs, result.NodeCeilings, cfg.MaxLossRatio, cfg.RunDuration); err != nil {
+			fmt.Fprintf(GinkgoWriter, "WARNING: writing ladder table: %v\n", err)
+		} else {
+			fmt.Fprintf(GinkgoWriter, "ladder table: %s\n", table)
+		}
+		plots, plotErrs := support.PlotLadder(cfg.ArtifactDir, "singlecontainer", result.Rungs, result.NodeCeilings, cfg.MaxLossRatio, cfg.RunDuration)
+		for _, err := range plotErrs {
+			fmt.Fprintf(GinkgoWriter, "WARNING: %v\n", err)
+		}
+		for _, p := range plots {
+			fmt.Fprintf(GinkgoWriter, "plot: %s\n", p)
+		}
 		Expect(errs).To(BeEmpty(), "a node's ladder failed")
 	})
 })

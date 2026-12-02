@@ -1,58 +1,72 @@
 # viaq v1 baseline report
 
 Review artifacts for `../viaq-v1.json`. Measured 2026-12-01 on a fresh
-OpenShift 4.22.22 cluster with two m7i.xlarge workers (`ip-10-0-1-87`,
-`ip-10-0-1-154`), with rungs running in parallel, one per node. The loader was
-the Go cluster-logging-load-client built from load-client PR #48. Pacing was
-exact on every rung.
+OpenShift 4.22.22 cluster with two m7i.xlarge workers (`ip-10-0-1-90`,
+`ip-10-0-1-135`), using `make test-benchmark` followed by
+`BENCHMARK_REGENERATE_BASELINE=true make test-benchmark-regression`, with
+default settings. The loader was `quay.io/openshift-logging/cluster-logging-load-client:latest`.
+Pacing was exact on every rung, and every rung recorded its CPU.
+
+CPU is reported as **gigacycles**: total collector CPU-seconds from loader
+release until the receiver had every record, times the node's clock speed in
+GHz. Nodes of one instance type can run at different turbo frequencies, and
+gigacycles stay comparable across them where CPU-seconds do not.
 
 | File | What it is |
 |---|---|
-| `ceiling-ladder-results.json` | single-container ladder that set the 12,000 lps ceiling |
+| `ceiling-ladder-results.json` | per-node single-container ladders that set the ceiling |
 | `horizontal-sweep-results.json` | a separate 10–80 loader sweep at the ceiling |
 | `regression-*.png` | Theil–Sen fits from the regenerate run that wrote `viaq-v1.json` |
 
-## Ceiling ladder (single loader)
+## Ceiling ladders (single loader, one ladder per node)
 
-The ladder ran in waves of two rates, one per node.
+Both nodes climbed the full default ladder in parallel. Neither lost a record
+at any rate, so the ceiling is **at least 16,000 lps**, the top of the ladder.
+It is a lower bound, not a measured limit.
 
-| Rate (lps) | Node | Sent | Received | Loss | CPU-seconds | Mem mean (MiB) |
+| Rate (lps) | `-135` CPU-s | `-135` GHz | `-135` Gcycles | `-90` CPU-s | `-90` GHz | `-90` Gcycles |
 |---|---|---|---|---|---|---|
-| 1,000 | -87 | 120,000 | 120,000 | 0% | 11.3 | 190 |
-| 2,000 | -154 | 240,000 | 240,000 | 0% | 21.2 | 197 |
-| 4,000 | -87 | 480,000 | 480,000 | 0% | 57.3 | 281 |
-| 8,000 | -154 | 960,000 | 960,000 | 0% | n/a | 360 |
-| 10,000 | -87 | 1,200,000 | 1,200,000 | 0% | 147.4 | 438 |
-| 12,000 | -154 | 1,440,000 | 1,440,000 | 0% | 158.1 | 494 |
-| 14,000 | -87 | 1,680,000 | 1,631,139 | 2.91% | 204.5 | 509 |
-| 16,000 | -154 | 1,920,000 | 1,851,848 | 3.55% | 207.5 | 636 |
+| 1,000 | 10.4 | 3.51 | 36.6 | 9.8 | 3.71 | 36.3 |
+| 2,000 | 23.6 | 3.42 | 80.8 | 21.3 | 3.74 | 79.6 |
+| 4,000 | 48.4 | 3.77 | 182.5 | 51.9 | 3.66 | 189.6 |
+| 8,000 | 103.3 | 3.77 | 389.1 | 103.4 | 3.67 | 379.4 |
+| 10,000 | 130.6 | 3.77 | 492.3 | 127.6 | 3.77 | 481.1 |
+| 12,000 | 152.2 | 3.78 | 575.8 | 159.7 | 3.73 | 596.5 |
+| 14,000 | 181.0 | 3.78 | 683.8 | 183.3 | 3.71 | 679.5 |
+| 16,000 | 207.4 | 3.79 | 786.1 | 217.5 | 3.58 | 777.9 |
 
-Ceiling: **12,000 lps**, the highest rate below the first rate over 1% loss.
-The previous cluster held 14,000 lps at 0.49% loss. See the caveats: on this
-cluster 12k ran on the faster node and 14k on the slower one.
+CPU work scales linearly with rate: about 49 gigacycles per 1,000 lps, or
+roughly 400,000 cycles (~108 µs at 3.75 GHz) per record.
 
 ## Regenerate run (the committed baseline)
 
-Fixed rung, 1,000 lps, 3 repetitions: no loss, median **10.3 CPU-seconds**,
-median time-to-consume 134 s.
+Fixed rung, 1,000 lps, 3 repetitions: no loss, median **36.8 gigacycles**
+(36.4–37.0), 9.85 CPU-seconds at 3.76 GHz.
 
-Sweep at 12,000 lps total, in shuffled order
-(`BENCHMARK_ORDER_SEED=1796139606593413835`): no loss at any loader count.
+Sweep at 16,000 lps total, in shuffled order
+(`BENCHMARK_ORDER_SEED=1796170272088184681`): no loss at any loader count.
 
-| Loaders | Node | CPU-seconds | Mem mean (MiB) | Time to consume |
-|---|---|---|---|---|
-| 10 | -87 | n/a | 548 | 140.8 s |
-| 20 | -87 | 178.3 | 643 | 146.3 s |
-| 30 | -154 | n/a | 484 | 168.5 s |
-| 40 | -87 | 180.2 | 462 | 175.2 s |
-| 50 | -154 | 162.1 | 436 | 248.7 s |
-| 60 | -87 | 181.1 | 504 | 268.8 s |
-| 70 | -154 | n/a | 450 | 206.5 s |
-| 80 | -154 | 164.6 | 359 | 420.1 s |
+| Loaders | Node | CPU-s | GHz | Gcycles | Mem mean (MiB) | Time to consume |
+|---|---|---|---|---|---|---|
+| 10 | -90 | 210.3 | 3.70 | 777.5 | 688 | 139.5 s |
+| 20 | -135 | 210.7 | 3.66 | 771.2 | 520 | 206.6 s |
+| 30 | -90 | 210.9 | 3.62 | 764.1 | 508 | 171.8 s |
+| 40 | -135 | 207.1 | 3.80 | 787.3 | 608 | 174.9 s |
+| 50 | -135 | 211.1 | 3.70 | 780.8 | 574 | 208.4 s |
+| 60 | -90 | 212.3 | 3.63 | 771.4 | 548 | 236.0 s |
+| 70 | -90 | 212.3 | 3.61 | 767.2 | 569 | 239.5 s |
+| 80 | -135 | 212.9 | 3.74 | 795.8 | 526 | 214.5 s |
 
-### Collector CPU (total per rung)
+The CPU fit is flat: slope +0.08 gigacycles per loader (about 0.7% across the
+10–80 range), with a residual spread of 9.6 gigacycles (1.2%). Adding loaders
+at a constant total rate costs the collector essentially nothing extra.
 
-![Collector CPU-seconds vs loaders](regression-cpuSeconds.png)
+### Collector CPU work (total per rung)
+
+The y-axis spans only 765–795 gigacycles, which makes the line look steeper
+than it is.
+
+![Collector CPU gigacycles vs loaders](regression-cpuGigacycles.png)
 
 ### Collector memory (mean)
 
@@ -64,34 +78,17 @@ Sweep at 12,000 lps total, in shuffled order
 
 ## Caveats
 
-**The two nodes run at different clock speeds.** Both are m7i.xlarge with the
-same Xeon Platinum 8488C, but `-154` ran at about 3.65 GHz and `-87` at about
-3.20 GHz (AWS host turbo). The collector does the same work on both, and the
-slower node needs about 13% more CPU-seconds for it: at 12,000 lps, ~180 on
-`-87` and ~162 on `-154`. Multiplying by clock speed brings the two within
-0.5% of each other.
+**The ceiling depends on the nodes' clock speed.** Both workers here ran at
+3.6–3.8 GHz under load and held 16k. Earlier clusters with a slower node
+(about 3.2 GHz) lost 2.9% at 14k (ceiling 12k) and 0.49% at 14k (ceiling
+14k). Gate runs use the baseline's ceiling of 16k, so on a cluster with a
+slower node the sweep may lose records and fail the gate's zero-loss check
+for reasons that are environmental, not a regression.
 
-**The CPU curve's slope comes from that offset, not from loader count.**
-Three sweep rungs have no CPU-seconds (Thanos timed out from the test
-workstation when the rung started), so the curve has 5 points. The three on
-the slow node happen to be low loader counts (20, 40, 60) and the two on the
-fast node high ones (50, 80). That makes the fitted slope -0.09 CPU-seconds
-per loader. The points sit in two clusters, one per node.
+**Time-to-consume varies widely**, from 140 s to 240 s in the sweep, with no
+consistent dependence on loader count or node. It is the noisiest of the
+three curves.
 
-**The ceiling may partly reflect node speed.** Parallel ladder waves put
-adjacent rates on different nodes: 12k on the fast node, 14k on the slow one.
-
-**Time-to-consume varies widely**, from 141 s to 420 s. The 80-loader rung
-came within 0.1 s of the receiver's limit (the 120 s emission window plus a
-5-minute drain wait).
-
-Planned fixes, not in this baseline:
-
-1. Gate on CPU-seconds × clock speed, sampling the clock in each rung's pod.
-2. Give each node its own ladder and use the lowest per-node ceiling.
-3. Read CPU-seconds from Prometheus history after each rung, so a Thanos
-   timeout delays the measurement instead of losing it.
-
-Until then, compare gate runs against this baseline with care: a gate run on
-nodes with different clock speeds will see CPU differences of this size that
-are not regressions.
+**Thanos timed out from the test workstation three times** during the run.
+Each time, the CPU read was retried from Prometheus history at the end of the
+suite and recovered, so no rung is missing CPU.

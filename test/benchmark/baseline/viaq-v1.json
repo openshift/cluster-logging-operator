@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-12-01T16:23:03.022010543Z",
-  "node": "ip-10-0-1-154.ec2.internal,ip-10-0-1-87.ec2.internal",
+  "generatedAt": "2026-12-02T00:51:18.529789373Z",
+  "node": "ip-10-0-1-135.ec2.internal,ip-10-0-1-90.ec2.internal",
   "clusterVersion": "4.22.22",
-  "producedByCommit": "5b7a5b13d7a292eddf1df6a46a65fe4df49e3289",
+  "producedByCommit": "0fdde64497b3a787592738aafbcdafffef41fde2",
   "seed": 1,
   "runDuration": "2m0s",
-  "ceiling": 12000,
+  "ceiling": 16000,
   "loaderCounts": [
     10,
     20,
@@ -16,24 +16,26 @@
     70,
     80
   ],
-  "sweepOrderSeed": 1796139606593413835,
+  "sweepOrderSeed": 1796170272088184681,
   "sweepOrder": [
     40,
-    50,
-    20,
     30,
-    60,
+    20,
     70,
+    50,
+    60,
     10,
     80
   ],
   "fixedRung": {
     "rate": 1000,
     "reps": 3,
-    "meanCores": 0.066,
-    "meanBytes": 201501354.66666666,
-    "cpuSeconds": 10.263538,
-    "timeToConsumeMs": 134191,
+    "meanCores": 0.07460744880158653,
+    "meanBytes": 239505408,
+    "cpuSeconds": 9.853052,
+    "cpuMHz": 3756.8389375,
+    "cpuGigacycles": 36.848757809423624,
+    "timeToConsumeMs": 175474,
     "lossRatio": 0,
     "repetitions": [
       {
@@ -46,15 +48,47 @@
         "lossRatio": 0,
         "resources": {
           "samples": 6,
-          "meanCores": 0.066,
-          "peakCores": 0.127,
-          "meanBytes": 201501354.66666666,
-          "peakBytes": 234881024,
+          "meanCores": 0.07460744880158653,
+          "peakCores": 0.166,
+          "meanBytes": 239505408,
+          "peakBytes": 267386880,
           "source": "oc-adm-top"
         },
-        "timeToConsumeMs": 200028,
-        "cpuSeconds": 11.088377999999999,
-        "node": "ip-10-0-1-87.ec2.internal"
+        "timeToConsumeMs": 175474,
+        "cpuSeconds": 9.807324,
+        "cpuMHz": 3757.26934375,
+        "cpuGigacycles": 36.848757809423624,
+        "namespace": "test-akqu2b5d",
+        "pod": "functional",
+        "releasedAt": "2026-12-01T19:12:27.345267259-05:00",
+        "drainedAt": "2026-12-01T19:15:22.819267259-05:00",
+        "node": "ip-10-0-1-90.ec2.internal"
+      },
+      {
+        "loaders": 1,
+        "rate": 1000,
+        "sent": 120000,
+        "sentEstimated": false,
+        "received": 120000,
+        "throughput": 1000,
+        "lossRatio": 0,
+        "resources": {
+          "samples": 10,
+          "meanCores": 0.03878226396086258,
+          "peakCores": 0.08,
+          "meanBytes": 201814425.6,
+          "peakBytes": 255639552,
+          "source": "prometheus"
+        },
+        "timeToConsumeMs": 264929,
+        "cpuSeconds": 9.853052,
+        "cpuMHz": 3756.8389375,
+        "cpuGigacycles": 37.01632940681225,
+        "namespace": "test-akqtslbh",
+        "pod": "functional",
+        "releasedAt": "2026-12-01T19:12:48.497274868-05:00",
+        "drainedAt": "2026-12-01T19:17:13.426274868-05:00",
+        "node": "ip-10-0-1-135.ec2.internal"
       },
       {
         "loaders": 1,
@@ -66,144 +100,142 @@
         "lossRatio": 0,
         "resources": {
           "samples": 4,
-          "meanCores": 0.05625,
-          "peakCores": 0.082,
-          "meanBytes": 188219392,
-          "peakBytes": 240123904,
+          "meanCores": 0.08950000000000001,
+          "peakCores": 0.116,
+          "meanBytes": 242745344,
+          "peakBytes": 255852544,
           "source": "oc-adm-top"
         },
-        "timeToConsumeMs": 134191,
-        "cpuSeconds": 10.161904999999999,
-        "node": "ip-10-0-1-154.ec2.internal"
-      },
-      {
-        "loaders": 1,
-        "rate": 1000,
-        "sent": 120000,
-        "sentEstimated": false,
-        "received": 120000,
-        "throughput": 1000,
-        "lossRatio": 0,
-        "resources": {
-          "samples": 4,
-          "meanCores": 0.08975000000000001,
-          "peakCores": 0.108,
-          "meanBytes": 231211008,
-          "peakBytes": 233832448,
-          "source": "oc-adm-top"
-        },
-        "timeToConsumeMs": 133602,
-        "cpuSeconds": 10.263538,
-        "node": "ip-10-0-1-154.ec2.internal"
+        "timeToConsumeMs": 134368,
+        "cpuSeconds": 9.900293,
+        "cpuMHz": 3673.6722812499997,
+        "cpuGigacycles": 36.37043197035341,
+        "namespace": "test-apte3pnd",
+        "pod": "functional",
+        "releasedAt": "2026-12-01T19:17:42.166706659-05:00",
+        "drainedAt": "2026-12-01T19:19:56.534706659-05:00",
+        "node": "ip-10-0-1-90.ec2.internal"
       }
     ]
   },
   "curves": {
-    "cpuSeconds": {
-      "slope": -0.09328832500000009,
-      "intercept": 180.2098105,
-      "residualStd": 7.811946316601373,
-      "n": 5,
+    "cpuGigacycles": {
+      "slope": 0.07958860668576193,
+      "intercept": 773.1782471443321,
+      "residualStd": 9.56183980543181,
+      "n": 8,
       "points": [
         {
+          "x": 10,
+          "y": 777.507136543995
+        },
+        {
           "x": 20,
-          "y": 178.344044
+          "y": 771.237015945242
+        },
+        {
+          "x": 30,
+          "y": 764.0952601061622
         },
         {
           "x": 40,
-          "y": 180.246667
+          "y": 787.3423904155811
         },
         {
           "x": 50,
-          "y": 162.063974
+          "y": 780.8097924573241
         },
         {
           "x": 60,
-          "y": 181.108935
+          "y": 771.4236245285281
+        },
+        {
+          "x": 70,
+          "y": 767.159692727694
         },
         {
           "x": 80,
-          "y": 164.56264099999999
+          "y": 795.7939125373396
         }
       ]
     },
     "memMean": {
-      "slope": -2741565.5525274747,
-      "intercept": 599208031.6483517,
-      "residualStd": 61206917.28851847,
+      "slope": -1297340.5460317493,
+      "intercept": 660888775.1111113,
+      "residualStd": 53742211.660477415,
       "n": 8,
       "points": [
         {
           "x": 10,
-          "y": 574913740.8
+          "y": 721158144
         },
         {
           "x": 20,
-          "y": 674496512
+          "y": 545034825.1428572
         },
         {
           "x": 30,
-          "y": 507720499.2
+          "y": 532676608
         },
         {
           "x": 40,
-          "y": 484785005.71428573
+          "y": 637637973.3333334
         },
         {
           "x": 50,
-          "y": 456959590.4
+          "y": 602057386.6666666
         },
         {
           "x": 60,
-          "y": 528401749.3333333
+          "y": 574469851.4285715
         },
         {
           "x": 70,
-          "y": 471388160
+          "y": 596872192
         },
         {
           "x": 80,
-          "y": 376761422.7692308
+          "y": 551065892.5714285
         }
       ]
     },
     "timeToConsumeMs": {
-      "slope": 2629.7974999999997,
-      "intercept": 102332.6,
-      "residualStd": 49554.94648471973,
+      "slope": 1126.638095238095,
+      "intercept": 145032.9761904762,
+      "residualStd": 20491.810651728192,
       "n": 8,
       "points": [
         {
           "x": 10,
-          "y": 140750
+          "y": 139466
         },
         {
           "x": 20,
-          "y": 146268
+          "y": 206635
         },
         {
           "x": 30,
-          "y": 168483
+          "y": 171757
         },
         {
           "x": 40,
-          "y": 175219
+          "y": 174906
         },
         {
           "x": 50,
-          "y": 248709
+          "y": 208440
         },
         {
           "x": 60,
-          "y": 268781
+          "y": 236033
         },
         {
           "x": 70,
-          "y": 206512
+          "y": 239520
         },
         {
           "x": 80,
-          "y": 420122
+          "y": 214502
         }
       ]
     }
@@ -211,163 +243,211 @@
   "horizontal": [
     {
       "loaders": 10,
-      "rate": 12000,
-      "sent": 1440000,
+      "rate": 16000,
+      "sent": 1920000,
       "sentEstimated": false,
-      "received": 1440000,
-      "throughput": 12000,
-      "lossRatio": 0,
-      "resources": {
-        "samples": 5,
-        "meanCores": 1.2235121464290448,
-        "peakCores": 1.5270000000000001,
-        "meanBytes": 574913740.8,
-        "peakBytes": 589299712,
-        "source": "oc-adm-top"
-      },
-      "timeToConsumeMs": 140750,
-      "cpuSeconds": -1,
-      "node": "ip-10-0-1-87.ec2.internal"
-    },
-    {
-      "loaders": 20,
-      "rate": 12000,
-      "sent": 1440000,
-      "sentEstimated": false,
-      "received": 1440000,
-      "throughput": 12000,
+      "received": 1920000,
+      "throughput": 16000,
       "lossRatio": 0,
       "resources": {
         "samples": 4,
-        "meanCores": 1.71225,
-        "peakCores": 2.274,
-        "meanBytes": 674496512,
-        "peakBytes": 717225984,
+        "meanCores": 1.8717500000000002,
+        "peakCores": 2.184,
+        "meanBytes": 721158144,
+        "peakBytes": 757071872,
         "source": "oc-adm-top"
       },
-      "timeToConsumeMs": 146268,
-      "cpuSeconds": 178.344044,
-      "node": "ip-10-0-1-87.ec2.internal"
+      "timeToConsumeMs": 139466,
+      "cpuSeconds": 210.29556,
+      "cpuMHz": 3697.211375,
+      "cpuGigacycles": 777.507136543995,
+      "namespace": "test-bjipdaaa",
+      "pod": "functional",
+      "releasedAt": "2026-12-01T19:44:57.444727726-05:00",
+      "drainedAt": "2026-12-01T19:47:16.910727726-05:00",
+      "node": "ip-10-0-1-90.ec2.internal"
+    },
+    {
+      "loaders": 20,
+      "rate": 16000,
+      "sent": 1920000,
+      "sentEstimated": false,
+      "received": 1920000,
+      "throughput": 16000,
+      "lossRatio": 0,
+      "resources": {
+        "samples": 7,
+        "meanCores": 1.2337255088692836,
+        "peakCores": 2.203,
+        "meanBytes": 545034825.1428572,
+        "peakBytes": 665845760,
+        "source": "prometheus"
+      },
+      "timeToConsumeMs": 206635,
+      "cpuSeconds": 210.71578599999998,
+      "cpuMHz": 3660.0818124999996,
+      "cpuGigacycles": 771.237015945242,
+      "namespace": "test-aznyp6j3",
+      "pod": "functional",
+      "releasedAt": "2026-12-01T19:28:24.383822724-05:00",
+      "drainedAt": "2026-12-01T19:31:51.018822724-05:00",
+      "node": "ip-10-0-1-135.ec2.internal"
     },
     {
       "loaders": 30,
-      "rate": 12000,
-      "sent": 1440000,
+      "rate": 16000,
+      "sent": 1920000,
       "sentEstimated": false,
-      "received": 1440000,
-      "throughput": 12000,
+      "received": 1920000,
+      "throughput": 16000,
       "lossRatio": 0,
       "resources": {
         "samples": 5,
-        "meanCores": 1.054,
-        "peakCores": 1.354,
-        "meanBytes": 507720499.2,
-        "peakBytes": 575668224,
+        "meanCores": 1.4000000000000001,
+        "peakCores": 1.812,
+        "meanBytes": 532676608,
+        "peakBytes": 632291328,
         "source": "oc-adm-top"
       },
-      "timeToConsumeMs": 168483,
-      "cpuSeconds": -1,
-      "node": "ip-10-0-1-154.ec2.internal"
+      "timeToConsumeMs": 171757,
+      "cpuSeconds": 210.932059,
+      "cpuMHz": 3622.47096875,
+      "cpuGigacycles": 764.0952601061622,
+      "namespace": "test-auk7mlxt",
+      "pod": "functional",
+      "releasedAt": "2026-12-01T19:22:35.619135403-05:00",
+      "drainedAt": "2026-12-01T19:25:27.376135403-05:00",
+      "node": "ip-10-0-1-90.ec2.internal"
     },
     {
       "loaders": 40,
-      "rate": 12000,
-      "sent": 1440000,
+      "rate": 16000,
+      "sent": 1920000,
       "sentEstimated": false,
-      "received": 1440000,
-      "throughput": 12000,
+      "received": 1920000,
+      "throughput": 16000,
       "lossRatio": 0,
       "resources": {
-        "samples": 7,
-        "meanCores": 1.1096763998654031,
-        "peakCores": 1.539,
-        "meanBytes": 484785005.71428573,
-        "peakBytes": 558710784,
+        "samples": 6,
+        "meanCores": 1.3283867850986977,
+        "peakCores": 2.213,
+        "meanBytes": 637637973.3333334,
+        "peakBytes": 741343232,
         "source": "oc-adm-top"
       },
-      "timeToConsumeMs": 175219,
-      "cpuSeconds": 180.246667,
-      "node": "ip-10-0-1-87.ec2.internal"
+      "timeToConsumeMs": 174906,
+      "cpuSeconds": 207.136596,
+      "cpuMHz": 3801.07815625,
+      "cpuGigacycles": 787.3423904155811,
+      "namespace": "test-arllcito",
+      "pod": "functional",
+      "releasedAt": "2026-12-01T19:19:57.741575472-05:00",
+      "drainedAt": "2026-12-01T19:22:52.647575472-05:00",
+      "node": "ip-10-0-1-135.ec2.internal"
     },
     {
       "loaders": 50,
-      "rate": 12000,
-      "sent": 1440000,
+      "rate": 16000,
+      "sent": 1920000,
       "sentEstimated": false,
-      "received": 1440000,
-      "throughput": 12000,
+      "received": 1920000,
+      "throughput": 16000,
       "lossRatio": 0,
       "resources": {
-        "samples": 10,
-        "meanCores": 0.7173927112904408,
-        "peakCores": 1.348,
-        "meanBytes": 456959590.4,
-        "peakBytes": 607866880,
-        "source": "prometheus"
+        "samples": 6,
+        "meanCores": 1.1555000000000002,
+        "peakCores": 1.8,
+        "meanBytes": 602057386.6666666,
+        "peakBytes": 710934528,
+        "source": "oc-adm-top"
       },
-      "timeToConsumeMs": 248709,
-      "cpuSeconds": 162.063974,
-      "node": "ip-10-0-1-154.ec2.internal"
+      "timeToConsumeMs": 208440,
+      "cpuSeconds": 211.059755,
+      "cpuMHz": 3699.4726562499995,
+      "cpuGigacycles": 780.8097924573241,
+      "namespace": "test-a7wkcnh7",
+      "pod": "functional",
+      "releasedAt": "2026-12-01T19:35:05.864358611-05:00",
+      "drainedAt": "2026-12-01T19:38:34.304358611-05:00",
+      "node": "ip-10-0-1-135.ec2.internal"
     },
     {
       "loaders": 60,
-      "rate": 12000,
-      "sent": 1440000,
+      "rate": 16000,
+      "sent": 1920000,
       "sentEstimated": false,
-      "received": 1440000,
-      "throughput": 12000,
-      "lossRatio": 0,
-      "resources": {
-        "samples": 9,
-        "meanCores": 0.8180700970845267,
-        "peakCores": 1.945,
-        "meanBytes": 528401749.3333333,
-        "peakBytes": 651489280,
-        "source": "oc-adm-top"
-      },
-      "timeToConsumeMs": 268781,
-      "cpuSeconds": 181.108935,
-      "node": "ip-10-0-1-87.ec2.internal"
-    },
-    {
-      "loaders": 70,
-      "rate": 12000,
-      "sent": 1440000,
-      "sentEstimated": false,
-      "received": 1440000,
-      "throughput": 12000,
+      "received": 1920000,
+      "throughput": 16000,
       "lossRatio": 0,
       "resources": {
         "samples": 7,
-        "meanCores": 0.8951118119256062,
-        "peakCores": 1.371,
-        "meanBytes": 471388160,
-        "peakBytes": 588251136,
-        "source": "prometheus"
+        "meanCores": 1.0191428571428571,
+        "peakCores": 2.12,
+        "meanBytes": 574469851.4285715,
+        "peakBytes": 760217600,
+        "source": "oc-adm-top"
       },
-      "timeToConsumeMs": 206512,
-      "cpuSeconds": -1,
-      "node": "ip-10-0-1-154.ec2.internal"
+      "timeToConsumeMs": 236033,
+      "cpuSeconds": 212.27964999999998,
+      "cpuMHz": 3633.9970625,
+      "cpuGigacycles": 771.4236245285281,
+      "namespace": "test-bddpvkki",
+      "pod": "functional",
+      "releasedAt": "2026-12-01T19:38:44.694364-05:00",
+      "drainedAt": "2026-12-01T19:42:40.727364-05:00",
+      "node": "ip-10-0-1-90.ec2.internal"
+    },
+    {
+      "loaders": 70,
+      "rate": 16000,
+      "sent": 1920000,
+      "sentEstimated": false,
+      "received": 1920000,
+      "throughput": 16000,
+      "lossRatio": 0,
+      "resources": {
+        "samples": 8,
+        "meanCores": 1.1350553321840382,
+        "peakCores": 2.122,
+        "meanBytes": 596872192,
+        "peakBytes": 742391808,
+        "source": "oc-adm-top"
+      },
+      "timeToConsumeMs": 239520,
+      "cpuSeconds": 212.346064,
+      "cpuMHz": 3612.780375,
+      "cpuGigacycles": 767.159692727694,
+      "namespace": "test-a27wxha7",
+      "pod": "functional",
+      "releasedAt": "2026-12-01T19:30:05.625469748-05:00",
+      "drainedAt": "2026-12-01T19:34:05.145469748-05:00",
+      "node": "ip-10-0-1-90.ec2.internal"
     },
     {
       "loaders": 80,
-      "rate": 12000,
-      "sent": 1440000,
+      "rate": 16000,
+      "sent": 1920000,
       "sentEstimated": false,
-      "received": 1440000,
-      "throughput": 12000,
+      "received": 1920000,
+      "throughput": 16000,
       "lossRatio": 0,
       "resources": {
-        "samples": 13,
-        "meanCores": 0.44915384615384607,
-        "peakCores": 1.831,
-        "meanBytes": 376761422.7692308,
-        "peakBytes": 579862528,
+        "samples": 7,
+        "meanCores": 0.9065839853027429,
+        "peakCores": 1.853,
+        "meanBytes": 551065892.5714285,
+        "peakBytes": 687865856,
         "source": "oc-adm-top"
       },
-      "timeToConsumeMs": 420122,
-      "cpuSeconds": 164.56264099999999,
-      "node": "ip-10-0-1-154.ec2.internal"
+      "timeToConsumeMs": 214502,
+      "cpuSeconds": 212.87836700000003,
+      "cpuMHz": 3738.2563749999995,
+      "cpuGigacycles": 795.7939125373396,
+      "namespace": "test-bjierqsc",
+      "pod": "functional",
+      "releasedAt": "2026-12-01T19:45:18.376908573-05:00",
+      "drainedAt": "2026-12-01T19:48:52.878908573-05:00",
+      "node": "ip-10-0-1-135.ec2.internal"
     }
   ]
 }

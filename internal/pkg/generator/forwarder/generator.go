@@ -33,7 +33,14 @@ func UnMarshalClusterLogForwarder(clfYaml string) (obs.ClusterLogForwarder, erro
 	return *forwarder, nil
 }
 
+// Generate produces the collector configuration for the default (vector) collector
 func Generate(clfYaml string, debugOutput bool, client client.Client) (string, error) {
+	return GenerateFor(obs.CollectorTypeVector, clfYaml, debugOutput, client)
+}
+
+// GenerateFor produces the collector configuration for the given collector
+// implementation (obs.CollectorTypeVector or obs.CollectorTypeOtel)
+func GenerateFor(collectorType obs.CollectorType, clfYaml string, debugOutput bool, client client.Client) (string, error) {
 	var err error
 	forwarder, err := UnMarshalClusterLogForwarder(clfYaml)
 	if err != nil {
@@ -67,7 +74,7 @@ func Generate(clfYaml string, debugOutput bool, client client.Client) (string, e
 	//k8shandler.EvaluateAnnotationsForEnabledCapabilities(forwarder.Annotations, op)
 	op[framework.ClusterTLSProfileSpec] = tls.GetClusterTLSProfileSpec(nil)
 
-	configGenerator := forwardergenerator.New()
+	configGenerator := forwardergenerator.New(collectorType)
 	if configGenerator == nil {
 		return "", errors.New("unsupported collector implementation")
 	}

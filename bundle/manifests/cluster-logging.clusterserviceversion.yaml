@@ -83,7 +83,7 @@ metadata:
     certified: "false"
     console.openshift.io/operator-monitoring-default: "true"
     containerImage: quay.io/openshift-logging/cluster-logging-operator:latest
-    createdAt: "2026-11-03T21:02:13Z"
+    createdAt: "2026-12-02T20:50:06Z"
     description: The Red Hat OpenShift Logging Operator for OCP provides a means for
       configuring and managing log collection and forwarding.
     features.operators.openshift.io/cnf: "false"
@@ -183,6 +183,13 @@ spec:
       - description: Define the tolerations the collector pods will accept
         displayName: Tolerations
         path: collector.tolerations
+      - description: |-
+          Type selects the collector implementation. Defaults to vector when
+          unset; otel deploys the OpenTelemetry Collector (tech preview).
+        displayName: Collector Type
+        path: collector.type
+        x-descriptors:
+        - urn:alm:descriptor:com.tectonic.ui:text
       - description: |-
           Filters are applied to log records passing through a pipeline.
           There are different types of filter that can select and modify log records in different ways.
@@ -2656,6 +2663,18 @@ spec:
           - get
           - patch
           - update
+        - apiGroups:
+          - opentelemetry.io
+          resources:
+          - opentelemetrycollectors
+          verbs:
+          - create
+          - delete
+          - get
+          - list
+          - patch
+          - update
+          - watch
         - apiGroups:
           - rbac.authorization.k8s.io
           resources:

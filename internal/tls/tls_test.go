@@ -16,9 +16,9 @@ var _ = Describe("#TLSCiphers", func() {
 	})
 	It("should filter out insecure ciphers (CWE-327)", func() {
 		insecureCiphers := []string{
-			"TLS_AES_128_GCM_SHA256", // Secure - should be kept
-			"DES-CBC3-SHA",           // Insecure - should be filtered
-			"AES128-SHA",             // Insecure - should be filtered
+			"TLS_AES_128_GCM_SHA256",      // Secure - should be kept
+			"DES-CBC3-SHA",                // Insecure - should be filtered
+			"AES128-SHA",                  // Insecure - should be filtered
 			"ECDHE-RSA-AES128-GCM-SHA256", // Secure - should be kept
 		}
 		result := TLSCiphers(configv1.TLSProfileSpec{Ciphers: insecureCiphers})

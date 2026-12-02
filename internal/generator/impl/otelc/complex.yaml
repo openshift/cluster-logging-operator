@@ -1,0 +1,270 @@
+receivers:
+    file_log/input_infrastructure_container:
+        include:
+            - /var/log/pods/default_*/*/*
+            - /var/log/pods/kube*_*/*/*
+            - /var/log/pods/openshift*_*/*/*
+        exclude:
+            - /var/log/pods/*/*/*.tmp
+            - /var/log/pods/openshift-logging_*/gateway/*
+            - /var/log/pods/openshift-logging_*/loki*/*
+            - /var/log/pods/openshift-logging_*/opa/*
+            - /var/log/pods/openshift-logging_elasticsearch-*/*/*
+            - /var/log/pods/openshift-logging_kibana-*/*/*
+            - /var/log/pods/openshift-logging_logfilesmetricexporter-*/*/*
+        start_at: end
+        max_log_size: 3145728
+        include_file_path: true
+        operators:
+            - type: container
+              id: parse_container
+              output: extract_level_quoted
+              add_metadata_from_filepath: true
+              format: crio
+            - type: regex_parser
+              id: extract_level_quoted
+              output: extract_level_unquoted
+              on_error: send_quiet
+              parse_from: body
+              regex: (?i)\b(?:level|severity|lvl)="(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)"
+            - type: regex_parser
+              id: extract_level_unquoted
+              output: default_level
+              if: attributes.level == nil
+              on_error: send_quiet
+              parse_from: body
+              regex: (?i)\b(?:level|severity|lvl)=(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)\b
+            - type: add
+              id: default_level
+              output: parse_severity
+              field: attributes.level
+              if: attributes.level == nil
+              value: default
+            - type: severity_parser
+              id: parse_severity
+              output: remove_logtag
+              drop_field: false
+              mapping:
+                error:
+                    - crit
+                    - critical
+                    - severe
+                fatal:
+                    - emerg
+                    - emergency
+                    - alert
+                info:
+                    - notice
+                    - informational
+              parse_from: attributes.level
+            - type: remove
+              id: remove_logtag
+              output: copy_namespace_compat
+              field: attributes.logtag
+            - type: copy
+              id: copy_namespace_compat
+              output: copy_pod_name_compat
+              from: resource["k8s.namespace.name"]
+              to: resource["kubernetes.namespace_name"]
+            - type: copy
+              id: copy_pod_name_compat
+              output: copy_container_name_compat
+              from: resource["k8s.pod.name"]
+              to: resource["kubernetes.pod_name"]
+            - type: copy
+              id: copy_container_name_compat
+              output: add_node_name
+              from: resource["k8s.container.name"]
+              to: resource["kubernetes.container_name"]
+            - type: add
+              id: add_node_name
+              field: resource["k8s.node.name"]
+              value: ${env:NODE_NAME}
+            - type: add
+              id: add_cluster_uid
+              output: add_log_source
+              field: resource["openshift.cluster.uid"]
+              value: ${env:OPENSHIFT_CLUSTER_ID}
+            - type: add
+              id: add_log_source
+              output: add_log_type
+              field: resource["openshift.log.source"]
+              value: container
+            - type: add
+              id: add_log_type
+              output: add_log_type_compat
+              field: resource["openshift.log.type"]
+              value: infrastructure
+            - type: add
+              id: add_log_type_compat
+              output: add_log_source_compat
+              field: resource["log_type"]
+              value: infrastructure
+            - type: add
+              id: add_log_source_compat
+              output: add_cluster_id_compat
+              field: resource["log_source"]
+              value: container
+            - type: add
+              id: add_cluster_id_compat
+              field: resource["openshift.cluster_id"]
+              value: ${env:OPENSHIFT_CLUSTER_ID}
+    file_log/input_mytestapp_container:
+        include:
+            - /var/log/pods/test-ns_*/*/*
+        exclude:
+            - /var/log/pods/*/*/*.tmp
+            - /var/log/pods/default_*/*/*
+            - /var/log/pods/kube*_*/*/*
+            - /var/log/pods/openshift*_*/*/*
+        start_at: end
+        max_log_size: 3145728
+        include_file_path: true
+        operators:
+            - type: container
+              id: parse_container
+              output: extract_level_quoted
+              add_metadata_from_filepath: true
+              format: crio
+            - type: regex_parser
+              id: extract_level_quoted
+              output: extract_level_unquoted
+              on_error: send_quiet
+              parse_from: body
+              regex: (?i)\b(?:level|severity|lvl)="(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)"
+            - type: regex_parser
+              id: extract_level_unquoted
+              output: default_level
+              if: attributes.level == nil
+              on_error: send_quiet
+              parse_from: body
+              regex: (?i)\b(?:level|severity|lvl)=(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)\b
+            - type: add
+              id: default_level
+              output: parse_severity
+              field: attributes.level
+              if: attributes.level == nil
+              value: default
+            - type: severity_parser
+              id: parse_severity
+              output: remove_logtag
+              drop_field: false
+              mapping:
+                error:
+                    - crit
+                    - critical
+                    - severe
+                fatal:
+                    - emerg
+                    - emergency
+                    - alert
+                info:
+                    - notice
+                    - informational
+              parse_from: attributes.level
+            - type: remove
+              id: remove_logtag
+              output: copy_namespace_compat
+              field: attributes.logtag
+            - type: copy
+              id: copy_namespace_compat
+              output: copy_pod_name_compat
+              from: resource["k8s.namespace.name"]
+              to: resource["kubernetes.namespace_name"]
+            - type: copy
+              id: copy_pod_name_compat
+              output: copy_container_name_compat
+              from: resource["k8s.pod.name"]
+              to: resource["kubernetes.pod_name"]
+            - type: copy
+              id: copy_container_name_compat
+              output: add_node_name
+              from: resource["k8s.container.name"]
+              to: resource["kubernetes.container_name"]
+            - type: add
+              id: add_node_name
+              field: resource["k8s.node.name"]
+              value: ${env:NODE_NAME}
+            - type: add
+              id: add_cluster_uid
+              output: add_log_source
+              field: resource["openshift.cluster.uid"]
+              value: ${env:OPENSHIFT_CLUSTER_ID}
+            - type: add
+              id: add_log_source
+              output: add_log_type
+              field: resource["openshift.log.source"]
+              value: container
+            - type: add
+              id: add_log_type
+              output: add_log_type_compat
+              field: resource["openshift.log.type"]
+              value: application
+            - type: add
+              id: add_log_type_compat
+              output: add_log_source_compat
+              field: resource["log_type"]
+              value: application
+            - type: add
+              id: add_log_source_compat
+              output: add_cluster_id_compat
+              field: resource["log_source"]
+              value: container
+            - type: add
+              id: add_cluster_id_compat
+              field: resource["openshift.cluster_id"]
+              value: ${env:OPENSHIFT_CLUSTER_ID}
+processors:
+    k8s_attributes:
+        extract:
+            metadata:
+                - k8s.namespace.name
+                - k8s.pod.name
+                - k8s.pod.uid
+            labels:
+                - tag_name: k8s.pod.label.$$1
+                  key_regex: (.*)
+                  from: pod
+        pod_association:
+            - sources:
+                - from: resource_attribute
+                  name: k8s.pod.uid
+            - sources:
+                - from: resource_attribute
+                  name: k8s.pod.name
+                - from: resource_attribute
+                  name: k8s.namespace.name
+    resource/openshift_labels:
+        attributes:
+            - key: openshift.label.key1
+              value: value1
+              action: upsert
+            - key: openshift.label.key2
+              value: value2
+              action: upsert
+exporters:
+    otlp_http/output_default_lokistack_application:
+        endpoint: https://logging-loki-gateway-http.openshift-logging.svc:8080/api/logs/v1/application/otlp
+        tls:
+            ca_file: /var/conf/configmap-openshift-service-ca-crt/ca-bundle.crt
+    otlp_http/output_default_lokistack_audit:
+        endpoint: https://logging-loki-gateway-http.openshift-logging.svc:8080/api/logs/v1/audit/otlp
+        tls:
+            ca_file: /var/conf/configmap-openshift-service-ca-crt/ca-bundle.crt
+    otlp_http/output_default_lokistack_infrastructure:
+        endpoint: https://logging-loki-gateway-http.openshift-logging.svc:8080/api/logs/v1/infrastructure/otlp
+        tls:
+            ca_file: /var/conf/configmap-openshift-service-ca-crt/ca-bundle.crt
+service:
+    pipelines:
+        logs/pipeline:
+            receivers:
+                - file_log/input_infrastructure_container
+                - file_log/input_mytestapp_container
+            processors:
+                - k8s_attributes
+                - resource/openshift_labels
+            exporters:
+                - otlp_http/output_default_lokistack_application
+                - otlp_http/output_default_lokistack_audit
+                - otlp_http/output_default_lokistack_infrastructure

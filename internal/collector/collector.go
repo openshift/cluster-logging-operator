@@ -33,22 +33,6 @@ const (
 	saTokenVolumeName                          = "sa-token"
 	saTokenExpirationSecs                      = 3600 //1 hour
 	defaultTerminationGracePeriodSeconds int64 = 10
-	sourcePodsName                             = "varlogpods"
-	sourcePodsPath                             = "/var/log/pods"
-	sourceJournalName                          = "varlogjournal"
-	sourceJournalPath                          = "/var/log/journal"
-	sourceAuditdName                           = "varlogaudit"
-	sourceAuditdPath                           = "/var/log/audit"
-	sourceAuditOVNName                         = "varlogovn"
-	sourceOVNPath                              = "/var/log/ovn"
-	sourceOAuthServerName                      = "varlogoauthserver"
-	sourceOAuthServerPath                      = "/var/log/oauth-server"
-	sourceOAuthAPIServerName                   = "varlogoauthapiserver"
-	sourceOAuthAPIServerPath                   = "/var/log/oauth-apiserver"
-	sourceOpenshiftAPIServerName               = "varlogopenshiftapiserver"
-	sourceOpenshiftAPIServerPath               = "/var/log/openshift-apiserver"
-	sourceKubeAPIServerName                    = "varlogkubeapiserver"
-	sourceKubeAPIServerPath                    = "/var/log/kube-apiserver"
 	tmpVolumeName                              = "tmp"
 	tmpPath                                    = "/tmp"
 )
@@ -167,37 +151,9 @@ func (f *Factory) NewPodSpec(trustedCABundle *v1.ConfigMap, spec obs.ClusterLogF
 	}
 
 	if f.isDaemonset {
-		inputs := internalobs.Inputs(spec.Inputs)
-		if inputs.HasContainerSource() {
+		for _, source := range common.LogSourceVolumes(spec.Inputs) {
 			podSpec.Volumes = append(podSpec.Volumes,
-				v1.Volume{Name: sourcePodsName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourcePodsPath}}},
-			)
-		}
-		if inputs.HasJournalSource() {
-			podSpec.Volumes = append(podSpec.Volumes,
-				v1.Volume{Name: sourceJournalName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceJournalPath}}},
-			)
-		}
-		if inputs.HasAuditSource(obs.AuditSourceAuditd) {
-			podSpec.Volumes = append(podSpec.Volumes,
-				v1.Volume{Name: sourceAuditdName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceAuditdPath}}},
-			)
-		}
-		if inputs.HasAuditSource(obs.AuditSourceKube) {
-			podSpec.Volumes = append(podSpec.Volumes,
-				v1.Volume{Name: sourceKubeAPIServerName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceKubeAPIServerPath}}},
-			)
-		}
-		if inputs.HasAuditSource(obs.AuditSourceOpenShift) {
-			podSpec.Volumes = append(podSpec.Volumes,
-				v1.Volume{Name: sourceOpenshiftAPIServerName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceOpenshiftAPIServerPath}}},
-				v1.Volume{Name: sourceOAuthServerName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceOAuthServerPath}}},
-				v1.Volume{Name: sourceOAuthAPIServerName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceOAuthAPIServerPath}}},
-			)
-		}
-		if inputs.HasAuditSource(obs.AuditSourceOVN) {
-			podSpec.Volumes = append(podSpec.Volumes,
-				v1.Volume{Name: sourceAuditOVNName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceOVNPath}}},
+				v1.Volume{Name: source.Name, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: source.Path}}},
 			)
 		}
 	}
@@ -249,25 +205,8 @@ func (f *Factory) NewCollectorContainer(inputs internalobs.Inputs, outputs inter
 	}
 
 	if f.isDaemonset {
-		if inputs.HasContainerSource() {
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourcePodsName, ReadOnly: true, MountPath: sourcePodsPath})
-		}
-		if inputs.HasJournalSource() {
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceJournalName, ReadOnly: true, MountPath: sourceJournalPath})
-		}
-		if inputs.HasAuditSource(obs.AuditSourceAuditd) {
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceAuditdName, ReadOnly: true, MountPath: sourceAuditdPath})
-		}
-		if inputs.HasAuditSource(obs.AuditSourceKube) {
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceKubeAPIServerName, ReadOnly: true, MountPath: sourceKubeAPIServerPath})
-		}
-		if inputs.HasAuditSource(obs.AuditSourceOpenShift) {
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceOpenshiftAPIServerName, ReadOnly: true, MountPath: sourceOpenshiftAPIServerPath})
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceOAuthServerName, ReadOnly: true, MountPath: sourceOAuthServerPath})
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceOAuthAPIServerName, ReadOnly: true, MountPath: sourceOAuthAPIServerPath})
-		}
-		if inputs.HasAuditSource(obs.AuditSourceOVN) {
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceAuditOVNName, ReadOnly: true, MountPath: sourceOVNPath})
+		for _, source := range common.LogSourceVolumes(inputs) {
+			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: source.Name, ReadOnly: true, MountPath: source.Path})
 		}
 		AddSecurityContextTo(collector)
 	}

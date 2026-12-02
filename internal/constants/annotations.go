@@ -3,6 +3,10 @@ package constants
 const (
 	AnnotationDebugOutput = "logging.openshift.io/debug-output"
 
+	// AnnotationServingCertSecretName is the OpenShift annotation to request a
+	// service serving certificate secret injected into the annotated service
+	AnnotationServingCertSecretName = "service.beta.openshift.io/serving-cert-secret-name"
+
 	// AnnotationEnableCollectorAsDeployment is to enable deploying the collector as a deployment
 	// instead of a daemonset to support the HCP use case of using the collector for collecting
 	// audit logs via a webhook.

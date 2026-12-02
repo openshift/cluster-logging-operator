@@ -2,7 +2,6 @@ package observability
 
 import (
 	"regexp"
-	"sort"
 
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	"github.com/openshift/cluster-logging-operator/internal/utils/sets"
@@ -75,11 +74,7 @@ func (inputs Inputs) InputTypes() []obs.InputType {
 	for _, i := range inputs {
 		types.Insert(i.Type)
 	}
-	typesList := types.UnsortedList()
-	sort.Slice(typesList, func(i, j int) bool {
-		return typesList[i].String() < typesList[j].String()
-	})
-	return typesList
+	return types.SortedList()
 }
 
 // InputSources returns a unique set of input sources based upon the input type
@@ -205,4 +200,39 @@ func (auditSources AuditSources) AsStrings() (result []string) {
 		result = append(result, string(s))
 	}
 	return result
+}
+
+// DetermineTenants identifies which tenants (application, infrastructure, audit) are needed
+// for an output based on the input types being forwarded to it.
+// Returns a slice of tenant names as strings.
+func (inputs Inputs) DetermineTenants() []string {
+	tenants := set.New[string]()
+
+	for _, inputSpec := range inputs {
+		switch inputSpec.Type {
+		case obs.InputTypeApplication:
+			tenants.Insert(obs.InputTypeApplication.String())
+			// If application includes infrastructure namespaces, add infrastructure tenant
+			if IncludesInfraNamespace(inputSpec.Application) {
+				tenants.Insert(obs.InputTypeInfrastructure.String())
+			}
+		case obs.InputTypeAudit:
+			tenants.Insert(obs.InputTypeAudit.String())
+		case obs.InputTypeInfrastructure:
+			tenants.Insert(obs.InputTypeInfrastructure.String())
+		case obs.InputTypeReceiver:
+			tenants.Insert(getTenantForReceiver(inputSpec.Receiver.Type))
+		}
+	}
+
+	return tenants.SortedList()
+}
+
+// getTenantForReceiver maps receiver types to tenants for LokiStack.
+// HTTP receivers are treated as audit logs, others as infrastructure.
+func getTenantForReceiver(receiverType obs.ReceiverType) string {
+	if receiverType == obs.ReceiverTypeHTTP {
+		return obs.InputTypeAudit.String()
+	}
+	return obs.InputTypeInfrastructure.String()
 }

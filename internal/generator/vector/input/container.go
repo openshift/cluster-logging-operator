@@ -1,45 +1,17 @@
 package input
 
 import (
-	"fmt"
-
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
-	"github.com/openshift/cluster-logging-operator/internal/constants"
+	commoncontainer "github.com/openshift/cluster-logging-operator/internal/generator/forwarder/input/container"
 	helpers2 "github.com/openshift/cluster-logging-operator/internal/generator/helpers"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/adapters"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/api"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/api/sources"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/api/types"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/helpers"
-	"github.com/openshift/cluster-logging-operator/internal/utils/sets"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/set"
-)
-
-const (
-	nsPodPathFmt       = "%s_%s-*/*/*"
-	nsContainerPathFmt = "%s_*/%s/*"
-)
-
-var (
-	//// TODO: Remove ES/Kibana from excludes
-	loggingExcludes = helpers2.NewContainerPathGlobBuilder().
-			AddOther(
-			fmt.Sprintf(nsPodPathFmt, constants.OpenshiftNS, constants.LogfilesmetricexporterName),
-			fmt.Sprintf(nsPodPathFmt, constants.OpenshiftNS, constants.ElasticsearchName),
-			fmt.Sprintf(nsPodPathFmt, constants.OpenshiftNS, constants.KibanaName),
-		).AddOther(
-		fmt.Sprintf(nsContainerPathFmt, constants.OpenshiftNS, "loki*"),
-		fmt.Sprintf(nsContainerPathFmt, constants.OpenshiftNS, "gateway"),
-		fmt.Sprintf(nsContainerPathFmt, constants.OpenshiftNS, "opa"),
-	).AddExtensions(excludeExtensions...).
-		Build()
-	// Rotated CRI-O files (*.gz, *.log.<timestamp>) must remain visible to the
-	// source so the unread tail of a rotated file is not silently lost; only
-	// kubelet's in-progress *.tmp rotation files are excluded.
-	excludeExtensions = []string{"tmp"}
-	infraNamespaces   = []string{"default", "openshift*", "kube*"}
 )
 
 // NewContainerSource generates the source and transforms to support this input and
@@ -68,7 +40,7 @@ func NewContainerSource(spec *adapters.Input, includes, excludes []string, logTy
 
 	metaID := helpers.MakeID(base, "meta")
 	source = sources.NewKubernetesLogs(func(kl *sources.KubernetesLogs) {
-		kl.MaxReadBytes = 3145728
+		kl.MaxReadBytes = commoncontainer.MaxReadBytes
 		kl.GlobMinimumCooldownMillis = 1000
 		kl.AutoPartialMerge = true
 		kl.MaxMergedLineBytes = uint64(maxMsgSize)
@@ -106,38 +78,4 @@ func NewContainerSource(spec *adapters.Input, includes, excludes []string, logTy
 	}
 	spec.Ids = append(spec.Ids, id)
 	return base, source, tfs
-}
-
-// pruneInfraNS returns a pruned infra namespace list depending on which infra namespaces were included
-// since the exclusion list includes all infra namespaces by default
-// Example:
-// Include: ["openshift-logging"]
-// Default Exclude: ["default", "openshift*", "kube*"]
-// Final infra namespaces in Exclude: ["default", "kube*"]
-func pruneInfraNS(includes []string) []string {
-	foundInfraNamespaces := make(map[string]string)
-	for _, ns := range includes {
-		matches := internalobs.InfraNSRegex.FindStringSubmatch(ns)
-		if matches != nil {
-			for i, name := range internalobs.InfraNSRegex.SubexpNames() {
-				if i != 0 && matches[i] != "" {
-					foundInfraNamespaces[name] = matches[i]
-				}
-			}
-		}
-	}
-
-	infraNSSet := sets.NewString(infraNamespaces...)
-	// Remove infra namespace depending on the named capture group
-	for k := range foundInfraNamespaces {
-		switch k {
-		case "default":
-			infraNSSet.Remove("default")
-		case "openshift":
-			infraNSSet.Remove("openshift*")
-		case "kube":
-			infraNSSet.Remove("kube*")
-		}
-	}
-	return infraNSSet.List()
 }

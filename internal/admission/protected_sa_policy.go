@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	log "github.com/ViaQ/logerr/v2/log/static"
@@ -15,6 +16,8 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/utils"
 	"github.com/openshift/cluster-logging-operator/internal/utils/comparators"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -28,6 +31,19 @@ const (
 
 	protectedSAPodCreatorsKey      = "podCreators"
 	protectedSAWorkloadCreatorsKey = "workloadCreators"
+
+	// protectedSAOtelcCreatorsKey holds the identity of the OpenTelemetry
+	// operator controller, permitted to create workloads using a protected
+	// ServiceAccount only when the workload is owned by an OpenTelemetryCollector
+	// deployed by an authorized ClusterLogForwarder
+	protectedSAOtelcCreatorsKey = "otelcCreators"
+
+	// otelOperatorNamespace is the standard install namespace of the Red Hat
+	// build of the OpenTelemetry operator; always admitted as a fallback for
+	// non-OLM installs, alongside any namespace discovered to host the
+	// operator (see otelOperatorControllerUsers)
+	otelOperatorNamespace  = "openshift-opentelemetry-operator"
+	otelOperatorController = "opentelemetry-operator-controller-manager"
 )
 
 // podControllers lists kube-system controllers that create Pods from
@@ -134,15 +150,60 @@ func ReconcileProtectedSAPolicies(ctx context.Context, k8sClient client.Client, 
 	return nil
 }
 
-func setCreatorKeys(data map[string]string, operatorNS string) {
+func setCreatorKeys(data map[string]string, operatorNS string, otelOperatorUsers []string) {
 	data[protectedSAPodCreatorsKey] = podCreatorsValue
 	data[protectedSAWorkloadCreatorsKey] = operatorServiceAccountUser(operatorNS) + "," + workloadCreatorsTemplate
+	data[protectedSAOtelcCreatorsKey] = strings.Join(otelOperatorUsers, ",")
+}
+
+// otelOperatorControllerUsers returns the service account identities of the
+// installed OpenTelemetry operator controllers. The operator's CSV only
+// supports the AllNamespaces install mode and OLM places it in whichever
+// namespace holds its subscription, so the operator can run in any namespace:
+// discover every namespace hosting a succeeded opentelemetry-operator.* CSV
+// rather than assuming one. The standard namespace is always included as a
+// fallback for non-OLM installs. The VAP still requires a matching workload
+// to be owned by an OpenTelemetryCollector CR deployed by an authorized
+// ClusterLogForwarder, so admitting these identities alone grants nothing
+func otelOperatorControllerUsers(ctx context.Context, k8sClient client.Client) []string {
+	users := map[string]struct{}{
+		utils.ServiceAccountUsername(otelOperatorNamespace, otelOperatorController): {},
+	}
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(schema.GroupVersionKind{
+		Group:   "operators.coreos.com",
+		Version: "v1alpha1",
+		Kind:    "ClusterServiceVersionList",
+	})
+	if err := k8sClient.List(ctx, list); err != nil {
+		log.V(1).Info("unable to list clusterserviceversions to discover the opentelemetry operator; admitting the standard namespace only", "error", err.Error())
+	} else {
+		for _, csv := range list.Items {
+			if !strings.HasPrefix(csv.GetName(), "opentelemetry-operator.") {
+				continue
+			}
+			phase, found, _ := unstructured.NestedString(csv.Object, "status", "phase")
+			if found && phase == "Succeeded" {
+				users[utils.ServiceAccountUsername(csv.GetNamespace(), otelOperatorController)] = struct{}{}
+			}
+		}
+	}
+	result := make([]string, 0, len(users))
+	for user := range users {
+		result = append(result, user)
+	}
+	sort.Strings(result)
+	return result
 }
 
 // SyncProtectedServiceAccounts rebuilds the param ConfigMap from the full set
 // of ClusterLogForwarders. The ConfigMap is created if it does not exist.
 func SyncProtectedServiceAccounts(ctx context.Context, k8sClient client.Client, operatorNS string) error {
 	refs, err := clusterlogforwarder.ListServiceAccounts(ctx, k8sClient)
+	if err != nil {
+		return err
+	}
+	otelcRefs, err := clusterlogforwarder.ListOtelCollectors(ctx, k8sClient)
 	if err != nil {
 		return err
 	}
@@ -153,7 +214,10 @@ func SyncProtectedServiceAccounts(ctx context.Context, k8sClient client.Client, 
 		// (saKey in params.data), not value, so empty string is sufficient.
 		data[ref.String()] = ""
 	}
-	setCreatorKeys(data, operatorNS)
+	for _, ref := range otelcRefs {
+		data[ref.String()] = ""
+	}
+	setCreatorKeys(data, operatorNS, otelOperatorControllerUsers(ctx, k8sClient))
 
 	cm := internalruntime.NewConfigMap(operatorNS, ProtectedSAConfigMapName, nil)
 	internalruntime.SetCommonLabels(cm, constants.ClusterLogging, ProtectedSAConfigMapName, "admission")

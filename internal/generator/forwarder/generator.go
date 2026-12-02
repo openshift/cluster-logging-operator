@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
-	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/internal/factory"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/conf"
@@ -16,10 +15,10 @@ import (
 )
 
 type ConfigGenerator struct {
-	collectorType string
+	collectorType obs.CollectorType
 }
 
-func New(collectorType string) *ConfigGenerator {
+func New(collectorType obs.CollectorType) *ConfigGenerator {
 	g := &ConfigGenerator{
 		collectorType: collectorType,
 	}
@@ -28,11 +27,11 @@ func New(collectorType string) *ConfigGenerator {
 
 func (cg *ConfigGenerator) GenerateConf(secrets map[string]*corev1.Secret, clfspec obs.ClusterLogForwarderSpec, namespace, forwarderName string, resNames factory.ForwarderResourceNames, op utils.Options) (string, error) {
 	switch cg.collectorType {
-	case constants.ComponentNameOtelc:
+	case obs.CollectorTypeOtel:
 		config := otelc.NewConfig(secrets, clfspec, namespace, forwarderName, resNames, op)
 		content, err := yaml.Marshal(config)
 		return string(content), err
-	case constants.VectorName:
+	case obs.CollectorTypeVector:
 		config, err := conf.Conf(secrets, clfspec, namespace, forwarderName, resNames, op)
 		if err != nil {
 			return "", err

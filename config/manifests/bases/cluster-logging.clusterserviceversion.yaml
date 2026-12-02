@@ -107,6 +107,13 @@ spec:
         displayName: Tolerations
         path: collector.tolerations
       - description: |-
+          Type selects the collector implementation. Defaults to vector when
+          unset; otel deploys the OpenTelemetry Collector (tech preview).
+        displayName: Collector Type
+        path: collector.type
+        x-descriptors:
+        - urn:alm:descriptor:com.tectonic.ui:text
+      - description: |-
           Filters are applied to log records passing through a pipeline.
           There are different types of filter that can select and modify log records in different ways.
           See [FilterTypeSpec] for a list of filter types.

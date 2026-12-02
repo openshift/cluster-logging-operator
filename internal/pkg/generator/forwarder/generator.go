@@ -7,7 +7,6 @@ import (
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	"github.com/openshift/cluster-logging-operator/internal/api/initialize"
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
-	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/internal/factory"
 	forwardergenerator "github.com/openshift/cluster-logging-operator/internal/generator/forwarder"
 	"github.com/openshift/cluster-logging-operator/internal/generator/framework"
@@ -36,12 +35,12 @@ func UnMarshalClusterLogForwarder(clfYaml string) (obs.ClusterLogForwarder, erro
 
 // Generate produces the collector configuration for the default (vector) collector
 func Generate(clfYaml string, debugOutput bool, client client.Client) (string, error) {
-	return GenerateFor(constants.VectorName, clfYaml, debugOutput, client)
+	return GenerateFor(obs.CollectorTypeVector, clfYaml, debugOutput, client)
 }
 
 // GenerateFor produces the collector configuration for the given collector
-// implementation (e.g. constants.VectorName, constants.ComponentNameOtelc)
-func GenerateFor(collectorType, clfYaml string, debugOutput bool, client client.Client) (string, error) {
+// implementation (obs.CollectorTypeVector or obs.CollectorTypeOtel)
+func GenerateFor(collectorType obs.CollectorType, clfYaml string, debugOutput bool, client client.Client) (string, error) {
 	var err error
 	forwarder, err := UnMarshalClusterLogForwarder(clfYaml)
 	if err != nil {

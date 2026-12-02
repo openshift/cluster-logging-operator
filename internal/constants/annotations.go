@@ -23,9 +23,4 @@ const (
 	// AnnotationMaxUnavailable (Deprecated) configures the maximum number of DaemonSet pods that can be unavailable during a rolling update.
 	// This can be an absolute number (e.g., 1) or a percentage (e.g., 10%). Default is 100%.
 	AnnotationMaxUnavailable = "observability.openshift.io/max-unavailable-rollout"
-
-	// AnnotationCollectorImplementation selects the collector implementation a
-	// ClusterLogForwarder deploys with. Supported values are the collector
-	// component names, e.g. vector (default) and otelcol
-	AnnotationCollectorImplementation = "observability.openshift.io/collector"
 )

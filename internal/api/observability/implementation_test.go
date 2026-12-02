@@ -4,52 +4,41 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
-	"github.com/openshift/cluster-logging-operator/internal/constants"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-var _ = Describe("CollectorImplementation", func() {
-	DescribeTable("reads the collector implementation from the forwarder annotation",
-		func(annotations map[string]string, expected string) {
-			forwarder := obs.ClusterLogForwarder{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:        "instance",
-					Namespace:   "test",
-					Annotations: annotations,
-				},
-			}
-			Expect(CollectorImplementation(forwarder)).To(Equal(expected))
+func forwarderWithCollectorType(t obs.CollectorType) obs.ClusterLogForwarder {
+	forwarder := obs.ClusterLogForwarder{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "instance",
+			Namespace: "test",
 		},
-		Entry("no annotations defaults to vector", nil, constants.VectorName),
-		Entry("empty annotations default to vector", map[string]string{}, constants.VectorName),
-		Entry("unrelated annotations default to vector",
-			map[string]string{"observability.openshift.io/log-level": "debug"}, constants.VectorName),
-		Entry("the otelcol annotation selects otelc",
-			map[string]string{constants.AnnotationCollectorImplementation: constants.ComponentNameOtelc},
-			constants.ComponentNameOtelc),
-		Entry("an unrecognized implementation value defaults to vector",
-			map[string]string{constants.AnnotationCollectorImplementation: "fluentd"}, constants.VectorName),
-		Entry("the vector annotation is explicit",
-			map[string]string{constants.AnnotationCollectorImplementation: constants.VectorName},
-			constants.VectorName),
+	}
+	if t != "" {
+		forwarder.Spec.Collector = &obs.CollectorSpec{Type: t}
+	}
+	return forwarder
+}
+
+var _ = Describe("CollectorImplementation", func() {
+	DescribeTable("reads the collector implementation from spec.collector.type",
+		func(collectorType obs.CollectorType, expected obs.CollectorType) {
+			Expect(CollectorImplementation(forwarderWithCollectorType(collectorType))).To(Equal(expected))
+		},
+		Entry("no collector spec defaults to vector", obs.CollectorType(""), obs.CollectorTypeVector),
+		Entry("empty type defaults to vector", obs.CollectorType(""), obs.CollectorTypeVector),
+		Entry("vector is explicit", obs.CollectorTypeVector, obs.CollectorTypeVector),
+		Entry("otel selects otelc", obs.CollectorTypeOtel, obs.CollectorTypeOtel),
 	)
 })
 
 var _ = Describe("IsOtelc", func() {
 	DescribeTable("is true only for the otelc implementation",
-		func(annotations map[string]string, expected bool) {
-			forwarder := obs.ClusterLogForwarder{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:        "instance",
-					Namespace:   "test",
-					Annotations: annotations,
-				},
-			}
-			Expect(IsOtelc(forwarder)).To(Equal(expected))
+		func(collectorType obs.CollectorType, expected bool) {
+			Expect(IsOtelc(forwarderWithCollectorType(collectorType))).To(Equal(expected))
 		},
-		Entry("no annotations", nil, false),
-		Entry("otelcol annotation", map[string]string{constants.AnnotationCollectorImplementation: constants.ComponentNameOtelc}, true),
-		Entry("vector annotation", map[string]string{constants.AnnotationCollectorImplementation: constants.VectorName}, false),
-		Entry("unrecognized value", map[string]string{constants.AnnotationCollectorImplementation: "fluentd"}, false),
+		Entry("no collector spec", obs.CollectorType(""), false),
+		Entry("otel type", obs.CollectorTypeOtel, true),
+		Entry("vector type", obs.CollectorTypeVector, false),
 	)
 })

@@ -9,7 +9,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
-	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/internal/runtime"
 	"github.com/openshift/cluster-logging-operator/internal/utils"
 	"github.com/openshift/cluster-logging-operator/test/framework/functional"
@@ -20,10 +19,12 @@ import (
 // Data model conformance for container logs written to an OTLP endpoint:
 // https://github.com/rhobs/observability-data-model/blob/main/cluster-logging.md
 //
-// The test asserts the non-deprecated attributes defined by the data model are
-// populated with the correct values. Deprecated ViaQ attributes (e.g.
-// kubernetes.namespace_name, log_type) are intentionally not asserted: they are
-// compatibility only and are not part of the data model.
+// The test asserts every attribute the data model (and the deprecated ViaQ
+// compatibility set) requires is populated with the correct value — including
+// the attributes the otelc pipeline does not support yet, which fail the test
+// by design until implemented: severity evaluation (severityText,
+// severityNumber and the level mirror) and the kubernetes.host compatibility
+// attribute.
 var _ = Describe("[Functional][Normalization][OTLP] container logs conform to the Red Hat observability data model", func() {
 
 	const (
@@ -33,9 +34,8 @@ var _ = Describe("[Functional][Normalization][OTLP] container logs conform to th
 
 	var (
 		framework *functional.CollectorFunctionalFramework
-		// the otelc pipeline does not evaluate the log message for severity:
-		// there is no severity_parser operator, so the level=warn token below
-		// is carried as body text only and the record's severity is unset
+		// the message carries a level=warn token the pipeline is expected to
+		// evaluate into the record's severity
 		message = "level=warn normalize me to the observability data model"
 	)
 
@@ -48,7 +48,7 @@ var _ = Describe("[Functional][Normalization][OTLP] container logs conform to th
 		// as the collector under test; the receiver side is the otel collector
 		// deployed by AddOTELCollector. Requires RELATED_IMAGE_OTEL_COLLECTOR
 		// to be set in the environment.
-		framework = functional.NewCollectorFunctionalFrameworkUsingCollector(constants.ComponentNameOtelc)
+		framework = functional.NewCollectorFunctionalFrameworkUsingCollector(obs.CollectorTypeOtel)
 		framework.MaxReadDuration = utils.GetPtr(time.Second * 45)
 
 		obstestruntime.NewClusterLogForwarderBuilder(framework.Forwarder).
@@ -116,6 +116,28 @@ var _ = Describe("[Functional][Normalization][OTLP] container logs conform to th
 				"Expected the openshift label %s to be forwarded", key)
 		}
 
+		By("asserting the deprecated compatibility attributes are emitted")
+		// these are expected by consumers (including the lokistack queries)
+		// and the otelc pipeline emits them; their absence is a regression
+		for _, name := range []string{
+			otlp.LogSource,
+			otlp.LogType,
+			otlp.OpenshiftClusterID,
+			otlp.KubernetesNamespaceName,
+			otlp.KubernetesPodName,
+			otlp.KubernetesContainerName,
+		} {
+			Expect(resource.Attribute(name).String()).ToNot(BeEmpty(),
+				"Expected the deprecated compatibility attribute %s to be emitted", name)
+		}
+
+		By("asserting the currently unsupported expected attributes (fail until implemented)")
+		// kubernetes.host is an expected deprecated compatibility attribute
+		// the otelc pipeline does not emit yet: this assertion fails until
+		// the pipeline sets it (mirroring k8s.node.name)
+		Expect(resource.Attribute(otlp.KubernetesHost).String()).ToNot(BeEmpty(),
+			"Expected the deprecated kubernetes.host attribute to mirror k8s.node.name (currently unsupported)")
+
 		By("asserting the resource carries no attributes outside the data model and its compatibility set")
 		// The allowed set is the data model attributes, the forwarded pod and
 		// openshift labels, and the deprecated ViaQ attributes. The otelc
@@ -155,16 +177,22 @@ var _ = Describe("[Functional][Normalization][OTLP] container logs conform to th
 		Expect(logRecord.Body.StringValue).To(Equal(message), "Expect the log body to carry the message")
 		Expect(logRecord.TimeUnixNano).To(Equal(timestampNano), "Expect the timestamp to be converted into unix nano")
 		Expect(logRecord.ObservedTimeUnixNano).To(MatchRegexp("[0-9]*"))
-		// TODO: severity is not evaluated: the pipeline has no
-		// severity_parser operator, so severityText is empty and
-		// severityNumber is unset (0). Add level detection to the otelc
-		// pipeline and assert the parsed level here
-		Expect(logRecord.SeverityText).To(BeEmpty(), "Expect no severity text until the otelc pipeline evaluates severity")
-		Expect(logRecord.SeverityNumber).To(Equal(0), "Expect no severity number until the otelc pipeline evaluates severity")
+
+		By("asserting severity evaluation (currently unsupported: fails until implemented)")
+		// the pipeline has no severity_parser operator, so the level=warn
+		// token is not evaluated: these assertions fail until level
+		// detection is added to the otelc pipeline
+		Expect(logRecord.SeverityText).To(Equal("warn"),
+			"Expected the severity text to carry the level parsed from the message (currently unsupported)")
+		// SeverityNumber is the OTel severity enum: the WARN band is 13-16
+		Expect(logRecord.SeverityNumber).To(BeNumerically(">=", 13),
+			"Expected the severity number to be in the WARN band (currently unsupported)")
+		Expect(logRecord.SeverityNumber).To(BeNumerically("<=", 16),
+			"Expected the severity number to be in the WARN band (currently unsupported)")
 
 		// the deprecated level attribute mirrors SeverityText
 		Expect(logRecord.Attribute(otlp.Level).String()).To(Equal("warn"),
-			"Expect the deprecated level attribute to mirror the severity text")
+			"Expected the deprecated level attribute to mirror the severity text (currently unsupported)")
 		Expect(logRecord.Attribute(otlp.LogIOStream).String()).To(Equal("stdout"),
 			"Expect the log record to carry the data model log.iostream attribute")
 

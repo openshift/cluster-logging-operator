@@ -101,8 +101,30 @@ const (
 	ManagementStateUnmanaged ManagementState = "Unmanaged"
 )
 
+// CollectorType is the collector implementation a ClusterLogForwarder
+// deploys with
+// +kubebuilder:validation:Enum:=vector;otel
+type CollectorType string
+
+const (
+	// CollectorTypeVector is the default, fully supported collector implementation
+	CollectorTypeVector CollectorType = "vector"
+
+	// CollectorTypeOtel deploys the OpenTelemetry Collector through the
+	// OpenTelemetry operator (tech preview)
+	CollectorTypeOtel CollectorType = "otel"
+)
+
 // CollectorSpec is spec to define scheduling and resources for a collector
 type CollectorSpec struct {
+	// Type selects the collector implementation. Defaults to vector when
+	// unset; otel deploys the OpenTelemetry Collector (tech preview).
+	//
+	// +nullable
+	// +kubebuilder:validation:Optional
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Collector Type",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:text"}
+	Type CollectorType `json:"type,omitempty"`
+
 	// The resource requirements for the collector
 	//
 	// +nullable

@@ -2,7 +2,7 @@
 
 [WARNING]
 ****
-This feature is in *dev preview*. It is not supported for production use and
+This feature is in *tech preview*. It is not supported for production use and
 may change or be removed in a future release. The default, fully supported
 collector implementation remains
 https://vector.dev/[vector]; see link:../../collection.adoc[collection and log
@@ -12,7 +12,7 @@ forwarding features] for the supported feature matrix.
 == Enabling the feature
 
 The OpenTelemetry Collector (otelc) based deployment is selected per
-`ClusterLogForwarder` using an annotation:
+`ClusterLogForwarder` using the `spec.collector.type` field:
 
 [source,yaml]
 ----
@@ -21,15 +21,15 @@ kind: ClusterLogForwarder
 metadata:
   name: instance
   namespace: openshift-logging
-  annotations:
-    observability.openshift.io/collector: otelcol
 spec:
+  collector:
+    type: otel
   ...
 ----
 
-The annotation value is the collector component name: `otelcol` selects the
-OpenTelemetry Collector; omitting the annotation (or any other value) deploys
-the default vector based collector.
+The type selects the collector implementation: `otel` deploys the
+OpenTelemetry Collector; `vector` (the default when unset) deploys the
+default vector based collector.
 
 [NOTE]
 ****
@@ -45,7 +45,7 @@ with:
 
 == How it works
 
-When the annotation is present, the ClusterLogForwarder controller:
+When spec.collector.type is otel, the ClusterLogForwarder controller:
 
 . Generates an OpenTelemetry Collector configuration from the forwarder
   specification using the same generator framework as the vector
@@ -161,11 +161,76 @@ full vector feature matrix). The status column uses:
 |Durable output buffering|Not supported|Exporter queues are in-memory only; there is no disk buffer equivalent to vector's `AtLeastOnce` delivery mode. The `file_storage` extension is not configured
 |Delivery tuning|Partial|Retry duration tuning (min/maxRetryDuration) is honored; compression is honored. Delivery modes are not durable: AtLeastOnce enables the in-memory sending queue and retries, but durable delivery requires the file_storage extension (a gap). maxWrite has no exporter equivalent (a gap)
 |Rate limiting|Not supported|Input and output rate limits are not applied
-|Metrics and alerting|Not supported|Collector metrics endpoints and dashboards are not wired to cluster monitoring
+|Metrics and alerting|Not supported|The otel operator exposes the collector's `:8888` telemetry endpoint, but the CLO's metrics service, its three ServiceMonitors (full/minimal/telemetry collection profiles) and the metrics dashboards are not wired to it: the monitors and dashboards select the CLO-managed pods' labels and the `collector` container name, while the otel operator labels its pods and names its container (`otc-container`) differently. See link:#collector-metrics-gaps[collector metrics gaps] below
 |Network policy|Not supported|The collector network policy feature is not applied to the OpenTelemetry operator managed workload
 |TLS security profile|Not validated|
 |FIPS|Not validated|
 |======
+
+[[collector-metrics-gaps]]
+==== Collector metrics, dashboard and alert gaps
+
+Vector's observability stack is the parity baseline: a metrics service with
+three ServiceMonitors (collection profiles), the logging dashboard, and eight
+collector alert rules. The gaps to reach parity with otelc:
+
+*Metrics wiring*: the ServiceMonitors must target the otel operator's
+monitoring service and pod labels (or the custom resource's
+`spec.observability.metrics.enableMetrics` must be enabled and the CLO's
+collection profiles reconciled against it), and the dashboard's
+`container='collector'` selectors must match the otel operator's
+`otc-container` naming.
+
+*Metric names*: the dashboard and alerts are written against `vector_*`
+series. The otelcol equivalents exist for throughput and errors
+(`otelcol_receiver_accepted_log_record_bytes`,
+`otelcol_exporter_sent_log_record_bytes`,
+`otelcol_exporter_send_failed_log_records`), but several series have no
+otelcol counterpart:
+
+- `vector_open_files` (fileconsumer state is not exported)
+- `log_logged_bytes_total` (no bytes-logged counter in the otelc pipeline)
+- `vector_component_discarded_events_total` (records dropped by filters are
+  not counted)
+- `vector_http_client_responses_total` / `vector_http_client_errors_total`
+  (exporter HTTP statistics are not broken out by status code or error kind)
+- `logcollector_component_event_unmatched_count` (no unmatched-events metric)
+
+*Dashboard*: the panel selectors need the otel operator's labels and
+container name, and a mixed vector and otelc fleet must be renderable. The
+open-files, bytes-logged and buffer-depth panels have no otelcol
+counterpart; the buffer panel can map to `otelcol_exporter_queue_size`,
+which is in-memory only until durable buffering is implemented.
+
+*Alerts*: of the eight collector alert rules, `ClusterLogForwarderNotReady`
+and `ClusterLogForwarderAzureMonitorLogsDeprecation` are collector-agnostic
+and carry over; `ClusterLogForwarderOutputErrorRate` maps to the
+send-failed-records rate; the remaining five are blocked on the missing
+series above or on durable buffering:
+`DiskBufferUsage` (no persistent queue), `CollectorSourceDiscardedLogs` and
+`ClusterLogForwarderRuntimeConfigurationMissingUnmatched` (no discard or
+unmatched counters), `CollectorHigh403ForbiddenResponseRate` (no per-status
+exporter HTTP metrics), and `CollectorNodeDown` (pod selector rework for the
+otel operator's daemonset labels).
+
+*Telemetry recording rules*: the `logging_clusterlogging_telemetry.rules`
+group records three series consumed by RHMI/telemetry products, none of
+which are produced by the otelc collector:
+
+- `cluster:log_logged_bytes_total:sum` from `log_logged_bytes_total` —
+  there is no bytes-logged counter in the otelc pipeline
+- `collector:log_num_errors:sum_rate` from `vector_component_errors_total` —
+  maps to `otelcol_exporter_send_failed_log_records`, but the recording
+  rule's labels (pod, namespace, app_kubernetes_io_instance) must be
+  reconciled with the otel operator's labeling
+- `collector:received_events:sum_rate` from
+  `vector_component_received_events_total` — maps to
+  `otelcol_receiver_accepted_log_records` with the same label caveats
+
+The telemetry collection profile's ServiceMonitor (which allowlists only
+`vector_component_received_bytes_total` for the collector) has no otelcol
+equivalent wired, so even the mapped series are not currently scraped for
+otelc deployments.
 
 == Verification
 

@@ -68,7 +68,7 @@ var _ = Describe("Testing Complete Config Generation", func() {
 			op = clusterOptions
 		}
 		conf := otelc.NewConfig(secrets, spec, constants.OpenshiftNS, "my-forwarder", factory.ForwarderResourceNames{CommonName: constants.CollectorName}, op)
-		os.WriteFile("/tmp/act.yaml", []byte(yaml.MustMarshal(conf)), 0600)
+		Expect(os.WriteFile("/tmp/act.yaml", []byte(yaml.MustMarshal(conf)), 0600)).To(BeNil())
 		Expect(yaml.MustMarshal(conf)).To(MatchYAML(exp))
 	},
 		Entry("with complex spec",

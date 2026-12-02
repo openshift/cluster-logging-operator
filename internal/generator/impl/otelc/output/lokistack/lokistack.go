@@ -24,13 +24,17 @@ import (
 // Returns:
 //   - exporters: map of exporter ID -> configured OTLPHTTP exporter
 //   - exts: map of extension ID -> configured extension (e.g. bearertokenauth)
-func New(id string, o obs.OutputSpec, inputSpecs []obs.InputSpec, secrets internalobs.Secrets, op utils.Options) (exportersMap api.Exporters, exts api.Extensions) {
+//   - tenants: map of exporter ID -> the tenant (log type) the exporter is
+//     scoped to; the pipeline generation splits the stream per tenant so a
+//     record only reaches the exporter of its own log type
+func New(id string, o obs.OutputSpec, inputSpecs []obs.InputSpec, secrets internalobs.Secrets, op utils.Options) (exportersMap api.Exporters, exts api.Extensions, tenants map[string]string) {
 	if o.LokiStack == nil {
 		panic("LokiStack output spec is nil")
 	}
 
 	exportersMap = make(api.Exporters)
 	exts = make(api.Extensions)
+	tenants = make(map[string]string)
 
 	// Create bearertokenauth extension if needed
 	var authExt *extensions.BearerTokenAuth
@@ -41,17 +45,15 @@ func New(id string, o obs.OutputSpec, inputSpecs []obs.InputSpec, secrets intern
 		}
 	}
 
-	// Determine tenants based on input types
-	tenants := internalobs.Inputs(inputSpecs).DetermineTenants()
-
-	// Create an exporter for each tenant
-	for _, tenant := range tenants {
+	// Create an exporter for each tenant determined by the input types
+	for _, tenant := range internalobs.Inputs(inputSpecs).DetermineTenants() {
 		exporterID := helpers.MakeOutputID(id, tenant)
 		exporter := generateExporterForTenant(exporterID, o, tenant, authExt, op)
 		exportersMap[exporter.ID()] = exporter
+		tenants[exporter.ID()] = tenant
 	}
 
-	return exportersMap, exts
+	return exportersMap, exts, tenants
 }
 
 // generateExporterForTenant creates an OTLPHTTP exporter configured for a specific tenant.
@@ -78,6 +80,13 @@ func generateExporterForTenant(exporterID string, o obs.OutputSpec, tenant strin
 	if o.TLS != nil {
 		exporter.TLS = tls.NewTlsClientConfig(o.TLS, op)
 	}
+	// the cluster TLS profile minimum applies to every exporter, including
+	// when the output spec carries no TLS section: the LokiStack endpoint is
+	// served over https
+	if exporter.TLS == nil {
+		exporter.TLS = &types.TlsClientConfig{}
+	}
+	exporter.TLS = tls.SetTLSProfile(exporter.TLS, op)
 
 	// Apply tuning configuration
 	if o.LokiStack.Tuning != nil {

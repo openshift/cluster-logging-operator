@@ -1,6 +1,8 @@
 package outputs
 
 import (
+	"fmt"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
@@ -163,6 +165,70 @@ var _ = Describe("Validating outputs", func() {
 			context.Forwarder.Spec.Pipelines[0].OutputRefs = []string{}
 			Validate(context)
 			Expect(context.Forwarder.Status.OutputConditions[0]).To(matchers.MatchCondition(outputName, false, obs.ReasonValidationFailure, ".*"))
+		})
+	})
+
+	Context("with the otel collector implementation", func() {
+
+		createContextWithCollector := func(collectorType obs.CollectorType, outputs []obs.OutputSpec) internalcontext.ForwarderContext {
+			context := createContext(outputs)
+			context.Forwarder.Spec.Collector = &obs.CollectorSpec{Type: collectorType}
+			return context
+		}
+
+		It("should reject an output type the otelc generator cannot map", func() {
+			outputName := "my-http"
+			context := createContextWithCollector(obs.CollectorTypeOtel, []obs.OutputSpec{
+				{
+					Name: outputName,
+					Type: obs.OutputTypeHTTP,
+					HTTP: &obs.HTTP{
+						URLSpec: obs.URLSpec{
+							URL: "http://nowhere",
+						},
+					},
+				},
+			})
+			Validate(context)
+			Expect(context.Forwarder.Status.OutputConditions).To(HaveLen(1))
+			Expect(context.Forwarder.Status.OutputConditions[0]).To(matchers.MatchCondition(outputName, false, obs.ReasonValidationFailure,
+				fmt.Sprintf(`output %q of type %q is not supported by the otel collector implementation: supported output types are %s and %s`,
+					outputName, obs.OutputTypeHTTP, obs.OutputTypeLokiStack, obs.OutputTypeOTLP)))
+		})
+
+		It("should accept the output types the otelc generator maps", func() {
+			context := createContextWithCollector(obs.CollectorTypeOtel, []obs.OutputSpec{
+				{
+					Name: "my-lokistack",
+					Type: obs.OutputTypeLokiStack,
+					LokiStack: &obs.LokiStack{
+						Target: obs.LokiStackTarget{
+							Namespace: constants.OpenshiftNS,
+							Name:      "my-loki",
+						},
+					},
+				},
+			})
+			Validate(context)
+			Expect(context.Forwarder.Status.OutputConditions).To(HaveLen(1))
+			Expect(context.Forwarder.Status.OutputConditions[0]).To(matchers.MatchCondition("my-lokistack", true, obs.ReasonValidationSuccess, ".*"))
+		})
+
+		It("should not apply the otelc restriction to the vector collector", func() {
+			context := createContextWithCollector(obs.CollectorTypeVector, []obs.OutputSpec{
+				{
+					Name: "my-http",
+					Type: obs.OutputTypeHTTP,
+					HTTP: &obs.HTTP{
+						URLSpec: obs.URLSpec{
+							URL: "http://nowhere",
+						},
+					},
+				},
+			})
+			Validate(context)
+			Expect(context.Forwarder.Status.OutputConditions).To(HaveLen(1))
+			Expect(context.Forwarder.Status.OutputConditions[0]).To(matchers.MatchCondition("my-http", true, obs.ReasonValidationSuccess, ".*"))
 		})
 	})
 })

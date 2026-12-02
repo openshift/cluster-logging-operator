@@ -3,7 +3,7 @@ package otlp
 import (
 	"strings"
 
-	"github.com/openshift/cluster-logging-operator/internal/generator/forwarder/adapters"
+	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/exporters"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/output/tuning"
@@ -16,28 +16,28 @@ import (
 // Returns:
 //   - exporters: map of exporter ID -> configured OTLP HTTP exporter
 //   - exts: map of extension ID -> configured extension (currently none)
-func New(o *adapters.Output, secrets map[string]*corev1.Secret) (exportersMap api.Exporters, exts api.Extensions) {
+func New(spec obs.OutputSpec, secrets map[string]*corev1.Secret) (exportersMap api.Exporters, exts api.Extensions) {
 	exportersMap = api.Exporters{}
 	exts = api.Extensions{}
-	if o.OTLP == nil {
+	if spec.OTLP == nil {
 		return exportersMap, exts
 	}
 
 	// The otlphttp exporter appends its own /v1/logs request path, so a URL
 	// carrying the OTLP-spec recommended path suffix must be reduced to its
 	// base endpoint (e.g. http://host:4318/v1/logs -> http://host:4318)
-	endpoint := strings.TrimSuffix(o.OTLP.URL, "/v1/logs")
-	otlphttp := exporters.NewOtlpHttp(o.Name, endpoint)
-	if o.OTLP.Tuning != nil {
-		if o.OTLP.Tuning.Compression != "" {
-			otlphttp.Compression = o.OTLP.Tuning.Compression
+	endpoint := strings.TrimSuffix(spec.OTLP.URL, "/v1/logs")
+	otlphttp := exporters.NewOtlpHttp(spec.Name, endpoint)
+	if spec.OTLP.Tuning != nil {
+		if spec.OTLP.Tuning.Compression != "" {
+			otlphttp.Compression = spec.OTLP.Tuning.Compression
 		}
 		// map the shared retry duration tuning
-		tuning.Apply(otlphttp, &o.OTLP.Tuning.BaseOutputTuningSpec)
+		tuning.Apply(otlphttp, &spec.OTLP.Tuning.BaseOutputTuningSpec)
 	}
 
-	// TODO: map o.OTLP.Authentication (basic/bearer) to headers or the
-	// bearertokenauth extension, and o.OutputSpec.TLS to types.TlsClientConfig
+	// TODO: map spec.OTLP.Authentication (basic/bearer) to headers or the
+	// bearertokenauth extension, and spec.TLS to types.TlsClientConfig
 	exportersMap.Add(otlphttp.ID(), otlphttp)
 	return exportersMap, exts
 }

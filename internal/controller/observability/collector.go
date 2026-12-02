@@ -14,6 +14,7 @@ import (
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
 	"github.com/openshift/cluster-logging-operator/internal/auth"
 	"github.com/openshift/cluster-logging-operator/internal/collector"
+	"github.com/openshift/cluster-logging-operator/internal/collector/otelc"
 	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/internal/factory"
 	forwardergenerator "github.com/openshift/cluster-logging-operator/internal/generator/forwarder"
@@ -102,28 +103,6 @@ func ReconcileCollector(context internalcontext.ForwarderContext, pollInterval, 
 	}
 	log.V(3).Info("Generated collector config", "config", collectorConfig)
 
-	// The OpenTelemetry operator owns the workload lifecycle of an otelc
-	// based collector: create the OpenTelemetryCollector CR carrying the
-	// generated config instead of deploying the collector directly
-	if internalobs.IsOtelc(*context.Forwarder) {
-		// Gracefully fail when the OpenTelemetryCollector custom resource
-		// definition is not served (the OpenTelemetry operator is not
-		// installed): record it on the forwarder's status and return early
-		// without attempting to deploy anything
-		if err := otelcCRDAvailable(context.Client); err != nil {
-			message := "the OpenTelemetry collector requires the OpenTelemetry operator, which does not appear to be installed: " + err.Error()
-			internalobs.SetCondition(&context.Forwarder.Status.Conditions, internalobs.NewCondition(
-				obs.ConditionTypeValid, metav1.ConditionFalse, obs.ReasonOpenTelemetryOperatorMissing, message))
-			log.Error(err, "the OpenTelemetryCollector resource is not served; the OpenTelemetry operator is required for an otelc collector")
-			return errors.New(message)
-		}
-		if err := ReconcileOpenTelemetryCollector(context, resourceNames, collectorConfig, ownerRef); err != nil {
-			log.Error(err, "collector.ReconcileOpenTelemetryCollector")
-			return err
-		}
-		return nil
-	}
-
 	var collectorConfHash string
 	collectorConfHash, err = utils.CalculateMD5Hash(collectorConfig)
 	if err != nil {
@@ -143,6 +122,44 @@ func ReconcileCollector(context internalcontext.ForwarderContext, pollInterval, 
 		isDaemonSet,
 		context.Forwarder.Annotations,
 	)
+
+	// The OpenTelemetry operator owns the workload lifecycle of an otelc
+	// based collector: create the OpenTelemetryCollector CR derived from the
+	// collector factory's pod spec instead of deploying the collector
+	// directly
+	if internalobs.IsOtelc(*context.Forwarder) {
+		// Gracefully fail when the OpenTelemetryCollector custom resource
+		// definition is not served (the OpenTelemetry operator is not
+		// installed): record it on the forwarder's status and return early
+		// without attempting to deploy anything
+		if err := otelc.CRDAvailable(context.Client); err != nil {
+			message := "the OpenTelemetry collector requires the OpenTelemetry operator, which does not appear to be installed: " + err.Error()
+			internalobs.SetCondition(&context.Forwarder.Status.Conditions, internalobs.NewCondition(
+				obs.ConditionTypeValid, metav1.ConditionFalse, obs.ReasonOpenTelemetryOperatorMissing, message))
+			log.Error(err, "the OpenTelemetryCollector resource is not served; the OpenTelemetry operator is required for an otelc collector")
+			return errors.New(message)
+		}
+
+		tlsProfile, _ := tls.FetchAPIServerTlsProfile(context.Client)
+		desired, err := otelc.NewOpenTelemetryCollector(
+			collectorFactory,
+			*context.Forwarder,
+			resourceNames.CommonName,
+			collectorConfig,
+			context.ClusterID,
+			trustedCABundle,
+			tls.GetClusterTLSProfileSpec(tlsProfile),
+			ownerRef)
+		if err != nil {
+			log.Error(err, "otelc.NewOpenTelemetryCollector")
+			return err
+		}
+		if err := reconcile.OpenTelemetryCollector(context.Client, desired); err != nil {
+			log.Error(err, "reconcile.OpenTelemetryCollector")
+			return err
+		}
+		return nil
+	}
 
 	if err = collectorFactory.ReconcileCollectorConfig(context.Client, context.Reader, context.Forwarder.Namespace, collectorConfig, ownerRef); err != nil {
 		log.Error(err, "collector.ReconcileCollectorConfig")

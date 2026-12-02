@@ -88,7 +88,3 @@ type LogFileMetricExporterList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []LogFileMetricExporter `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(&LogFileMetricExporter{}, &LogFileMetricExporterList{})
-}

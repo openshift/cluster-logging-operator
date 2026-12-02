@@ -28,7 +28,9 @@ var (
 		Build()
 	// Rotated CRI-O files (*.gz, *.log.<timestamp>) must remain visible to the
 	// source so the unread tail of a rotated file is not silently lost; only
-	// kubelet's in-progress *.tmp rotation files are excluded.
+	// kubelet's in-progress *.tmp rotation files are excluded. The gzip
+	// archives are decompressed by the receiver's automatic compression
+	// detection (see the otelc container input receiver).
 	ExcludeExtensions = []string{"tmp"}
 	InfraNamespaces   = []string{"default", "openshift*", "kube*"}
 )

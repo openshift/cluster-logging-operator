@@ -7,6 +7,7 @@ import (
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	internalcontext "github.com/openshift/cluster-logging-operator/internal/api/context"
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
+	otelcoutput "github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/output"
 	"github.com/openshift/cluster-logging-operator/internal/validations/observability/common"
 )
 
@@ -22,6 +23,7 @@ func Validate(context internalcontext.ForwarderContext) {
 		messages = append(messages, common.ValidateValueReference(configs, context.Secrets, context.ConfigMaps)...)
 		messages = append(messages, validateOutputIsReferencedByPipelines(out, pipelines)...)
 		messages = append(messages, validateOutputTemplates(out)...)
+		messages = append(messages, validateOtelcSupportedOutputType(*context.Forwarder, out)...)
 		// Validate by output type
 		switch out.Type {
 		case obs.OutputTypeCloudwatch, obs.OutputTypeS3:
@@ -94,6 +96,21 @@ func validateOutputTemplates(output obs.OutputSpec) (results []string) {
 		add("syslog.procId", output.Syslog.ProcId)
 		add("syslog.msgId", output.Syslog.MsgId)
 		add("syslog.payloadKey", output.Syslog.PayloadKey)
+	}
+	return results
+}
+
+// validateOtelcSupportedOutputType rejects the output types the otelc
+// collector implementation cannot map to a collector exporter: the
+// generator would silently omit the destination from the generated
+// configuration, so the forwarder fails validation instead
+func validateOtelcSupportedOutputType(forwarder obs.ClusterLogForwarder, output obs.OutputSpec) (results []string) {
+	if !internalobs.IsOtelc(forwarder) {
+		return results
+	}
+	if !otelcoutput.IsSupportedType(output.Type) {
+		return append(results, fmt.Sprintf("output %q of type %q is not supported by the otel collector implementation: supported output types are %s and %s",
+			output.Name, output.Type, obs.OutputTypeLokiStack, obs.OutputTypeOTLP))
 	}
 	return results
 }

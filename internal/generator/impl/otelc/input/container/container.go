@@ -5,6 +5,7 @@ import (
 	collectorcommon "github.com/openshift/cluster-logging-operator/internal/collector/common"
 	"github.com/openshift/cluster-logging-operator/internal/generator/forwarder/input/container"
 	"github.com/openshift/cluster-logging-operator/internal/generator/helpers"
+	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/receivers"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/receivers/operators"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -20,15 +21,21 @@ var AllContainerLogsGlobs = []string{
 	"/var/log/pods/*/*/*.log.*",
 }
 
-// New generates a FileLog receiver for Kubernetes container logs based on an InputSpec.
-// It returns the receiver ID and the configured FileLog receiver.
+// New generates a FileLog receiver for Kubernetes container logs based on an
+// InputSpec, and the processors the container input requires: the
+// k8sattributes processor enriching the container records with the pod
+// labels from the Kubernetes API.
 //
 // The function handles:
 // - Building include/exclude path globs based on the InputSpec
 // - Configuring CRI-O log parsing operators
 // - Setting max message size limits
-// - Applying label selectors
-func New(spec obs.InputSpec) (receiver *receivers.FileLog) {
+//
+// The application label selector is not applied: all container logs of the
+// included namespaces are collected. This is a documented gap of the otelc
+// implementation; see the application label selectors row of the feature's
+// support matrix
+func New(spec obs.InputSpec) (receiver *receivers.FileLog, inputProcessors api.Processors) {
 	var includes, excludes []string
 	var selector *metav1.LabelSelector
 	var maxMsgSize int64
@@ -132,6 +139,12 @@ func New(spec obs.InputSpec) (receiver *receivers.FileLog) {
 	receiver.Exclude = excludes
 	receiver.StartAt = "end"
 	receiver.IncludeFilePath = true
+	// the include globs match CRI-O's rotated files: plain *.log.<n>
+	// rotations and gzip-compressed *.log.<n>.gz archives. Auto-detect the
+	// compression per file (gzip, by its RFC 1952 header) so the archives
+	// are decompressed while plain files are read unchanged; the in-progress
+	// *.tmp rotation files remain excluded
+	receiver.Compression = "auto"
 
 	// Set max log size (converted from bytes)
 	maxLogSizeQuantity := resource.NewQuantity(maxMsgSize, resource.BinarySI)
@@ -152,5 +165,12 @@ func New(spec obs.InputSpec) (receiver *receivers.FileLog) {
 	// This would need to be handled at a higher level (e.g., via processor or different approach)
 	_ = selector
 
-	return receiver
+	// enrich the container records with the pod labels from the Kubernetes
+	// API; the CRI-O input operators above already set the association
+	// attributes from the log file path
+	k8sattrs := NewK8sAttributesProcessor()
+	inputProcessors = api.Processors{}
+	inputProcessors.Add(k8sattrs.ID(), k8sattrs)
+
+	return receiver, inputProcessors
 }

@@ -7,6 +7,7 @@ import (
 
 	clolog "github.com/ViaQ/logerr/v2/log/static"
 	framework "github.com/openshift/cluster-logging-operator/test/framework/e2e"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -84,8 +85,15 @@ func Deploy(f *framework.E2ETestFramework) error {
 
 	clolog.V(1).Info("deploying opentelemetry operator", "namespace", Namespace, "package", packageName, "channel", channel)
 
-	// Create namespace
-	f.CreateNamespace(Namespace)
+	// Create the namespace directly rather than through CreateNamespace:
+	// that helper substitutes the GENERATOR_NS environment variable, which
+	// would install the operator outside the fixed namespace the protected
+	// service account admission policy admits and the deployment wait
+	// expects
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: Namespace}}
+	if err := f.Test.Recreate(namespace); err != nil {
+		return err
+	}
 	f.AddCleanup(func() error {
 		return f.KubeClient.CoreV1().Namespaces().Delete(context.TODO(), Namespace, metav1.DeleteOptions{})
 	})

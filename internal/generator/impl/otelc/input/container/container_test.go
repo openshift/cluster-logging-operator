@@ -18,11 +18,15 @@ var _ = Describe("Container Input Operators", func() {
 				"application")
 
 			// Verify we have all expected operators
-			Expect(ops).To(HaveLen(12))
+			Expect(ops).To(HaveLen(16))
 
 			// Verify operator IDs in order
 			expectedIDs := []string{
 				"parse_container",
+				"extract_level_quoted",
+				"extract_level_unquoted",
+				"default_level",
+				"parse_severity",
 				"remove_logtag",
 				"copy_namespace_compat",
 				"copy_pod_name_compat",
@@ -66,6 +70,44 @@ var _ = Describe("Container Input Operators", func() {
 			Expect(yamlStr).To(ContainSubstring("kubernetes.namespace_name"))
 			Expect(yamlStr).To(ContainSubstring("kubernetes.pod_name"))
 			Expect(yamlStr).To(ContainSubstring("kubernetes.container_name"))
+		})
+
+		It("should configure the severity evaluation chain", func() {
+			ops := container.NewOperators("cluster-123",
+				"",
+				"container",
+				"application")
+
+			byID := map[string]operators.Operator{}
+			for _, op := range ops {
+				byID[op.ID] = op
+			}
+
+			// the quoted extraction runs unconditionally and continues
+			// quietly when the message has no level token
+			quoted := byID["extract_level_quoted"]
+			Expect(quoted.Type).To(Equal(operators.OperatorTypeRegexParser))
+			Expect(quoted.Config).To(HaveKeyWithValue("parse_from", "body"))
+			Expect(quoted.Config).To(HaveKeyWithValue("on_error", "send_quiet"))
+
+			// the unquoted extraction and the default only run when the
+			// level attribute is still unset
+			unquoted := byID["extract_level_unquoted"]
+			Expect(unquoted.Config).To(HaveKeyWithValue("if", "attributes.level == nil"))
+			defaultLevel := byID["default_level"]
+			Expect(defaultLevel.Type).To(Equal(operators.OperatorTypeAdd))
+			Expect(defaultLevel.Config).To(HaveKeyWithValue("value", "default"))
+
+			// the severity parser keeps the level field (the deprecated
+			// attribute) and maps vector's extended vocabulary
+			severity := byID["parse_severity"]
+			Expect(severity.Type).To(Equal(operators.OperatorTypeSeverityParser))
+			Expect(severity.Config).To(HaveKeyWithValue("parse_from", "attributes.level"))
+			Expect(severity.Config).To(HaveKeyWithValue("drop_field", false))
+			mapping := severity.Config["mapping"].(map[string]interface{})
+			Expect(mapping).To(HaveKey("fatal"))
+			Expect(mapping).To(HaveKey("error"))
+			Expect(mapping).To(HaveKey("info"))
 		})
 
 		It("should configure the container parser for CRI-O with file path metadata", func() {

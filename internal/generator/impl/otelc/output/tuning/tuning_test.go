@@ -22,7 +22,10 @@ var _ = Describe("Apply", func() {
 		exporter := exporters.NewOtlpHttp("test", "https://localhost:4318")
 
 		minRetry := 2 * time.Second
-		maxRetry := 90 * time.Second
+		// above the collector's 5m max_elapsed_time default: the unlimited
+		// retry policy keeps the generated config valid for the collector's
+		// validation (max_elapsed_time must not be less than the intervals)
+		maxRetry := 10 * time.Minute
 		tuning.Apply(exporter, &obs.BaseOutputTuningSpec{
 			MinRetryDuration: &minRetry,
 			MaxRetryDuration: &maxRetry,
@@ -31,10 +34,11 @@ var _ = Describe("Apply", func() {
 		Expect(exporter.RetryOnFailure).ToNot(BeNil())
 		Expect(exporter.RetryOnFailure.Enabled).To(BeTrue())
 		Expect(exporter.RetryOnFailure.InitialInterval).To(Equal("2s"))
-		Expect(exporter.RetryOnFailure.MaxInterval).To(Equal("1m30s"))
+		Expect(exporter.RetryOnFailure.MaxInterval).To(Equal("10m0s"))
+		Expect(exporter.RetryOnFailure.MaxElapsedTime).To(Equal("0"))
 	})
 
-	It("preserves existing retry settings it does not override", func() {
+	It("applies the unlimited retry policy over existing retry settings", func() {
 		exporter := exporters.NewOtlpHttp("test", "https://localhost:4318")
 		exporter.RetryOnFailure = &types.RetrySettings{
 			Enabled:        true,
@@ -47,7 +51,9 @@ var _ = Describe("Apply", func() {
 		})
 
 		Expect(exporter.RetryOnFailure.InitialInterval).To(Equal("1s"))
-		Expect(exporter.RetryOnFailure.MaxElapsedTime).To(Equal("10m"))
+		// vector, the parity baseline, retries indefinitely: the total retry
+		// time budget is not a policy the tuning maps
+		Expect(exporter.RetryOnFailure.MaxElapsedTime).To(Equal("0"))
 	})
 
 	It("leaves the exporter unchanged without retry tuning", func() {

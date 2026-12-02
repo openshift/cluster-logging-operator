@@ -10,6 +10,8 @@ type Config struct {
 
 	Exporters Exporters `yaml:"exporters,omitempty"`
 
+	Connectors Connectors `yaml:"connectors,omitempty"`
+
 	Service Service `yaml:"service,omitempty"`
 }
 
@@ -28,6 +30,7 @@ func NewConfig() *Config {
 		Receivers:  make(Receivers),
 		Processors: make(Processors),
 		Exporters:  make(Exporters),
+		Connectors: make(Connectors),
 		Service: Service{
 			Pipelines: make(Pipelines),
 		},
@@ -50,6 +53,12 @@ func (c *Config) AddProcessors(processors Processors) {
 func (c *Config) AddExporters(exporters Exporters) {
 	for id, s := range exporters {
 		c.Exporters[id] = s
+	}
+}
+
+func (c *Config) AddConnectors(connectors Connectors) {
+	for id, conn := range connectors {
+		c.Connectors[id] = conn
 	}
 }
 

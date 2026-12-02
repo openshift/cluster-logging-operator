@@ -3,6 +3,7 @@ package types
 type ProcessorType string
 
 const (
+	ProcessorTypeFilter        ProcessorType = "filter"
 	ProcessorTypeK8sAttributes ProcessorType = "k8s_attributes"
 	ProcessorTypeResource      ProcessorType = "resource"
 )

@@ -14,6 +14,7 @@ import (
 	configv1 "github.com/openshift/api/config/v1"
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
+	"github.com/openshift/cluster-logging-operator/internal/collector/otelc"
 	"github.com/openshift/cluster-logging-operator/internal/collector/vector"
 	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/internal/factory"
@@ -28,8 +29,6 @@ const (
 
 	defaultAudience                            = "openshift"
 	clusterLoggingPriorityClassName            = "system-node-critical"
-	metricsVolumeName                          = "metrics"
-	metricsVolumePath                          = "/etc/collector/metrics"
 	saTokenVolumeName                          = "sa-token"
 	saTokenExpirationSecs                      = 3600 //1 hour
 	defaultTerminationGracePeriodSeconds int64 = 10
@@ -38,6 +37,10 @@ const (
 )
 
 type Visitor func(collector *v1.Container, podSpec *v1.PodSpec, resNames *factory.ForwarderResourceNames, namespace, logLevel string)
+
+// ContainerVisitor modifies the collector container with implementation
+// specific changes; it runs before NewCollectorContainer returns
+type ContainerVisitor func(collector *v1.Container)
 type CommonLabelVisitor func(o runtime.Object)
 type PodLabelVisitor func(o runtime.Object)
 
@@ -47,6 +50,7 @@ type Factory struct {
 	ClusterID              string
 	ImageName              string
 	Visit                  Visitor
+	VisitContainer         ContainerVisitor
 	Secrets                internalobs.Secrets
 	ConfigMaps             internalobs.ConfigMaps
 	ForwarderSpec          obs.ClusterLogForwarderSpec
@@ -95,25 +99,38 @@ func New(confHash, clusterID string, collectorSpec *obs.CollectorSpec, secrets i
 		ClusterID:     clusterID,
 		ConfigHash:    confHash,
 		CollectorSpec: *collectorSpec,
-		ImageName:     constants.VectorName,
-		Visit:         vector.CollectorVisitor,
 		ConfigMaps:    configMaps,
 		Secrets:       secrets,
 		ForwarderSpec: forwarderSpec,
-		CommonLabelInitializer: func(o runtime.Object) {
-			runtime.SetCommonLabels(o, constants.VectorName, resNames.ForwarderName, constants.CollectorName)
-		},
-		ResourceNames:   resNames,
-		PodLabelVisitor: vector.PodLogExcludeLabel,
-		isDaemonset:     isDaemonset,
-		annotations:     annotations,
+		ResourceNames: resNames,
+		isDaemonset:   isDaemonset,
+		annotations:   annotations,
+	}
+	// the collector type selects the implementation the factory deploys:
+	// the image, the visitors customizing the collector container with the
+	// implementation specific changes, and the pod label excluding the
+	// collector's own logs from collection
+	switch collectorSpec.Type {
+	case obs.CollectorTypeOtel:
+		factory.ImageName = constants.ComponentNameOtelc
+		factory.Visit = otelc.CollectorVisitor
+		factory.VisitContainer = otelc.ContainerVisitor
+		factory.PodLabelVisitor = otelc.PodLogExcludeLabel
+	default:
+		factory.ImageName = constants.VectorName
+		factory.Visit = vector.CollectorVisitor
+		factory.VisitContainer = vector.ContainerVisitor
+		factory.PodLabelVisitor = vector.PodLogExcludeLabel
+	}
+	factory.CommonLabelInitializer = func(o runtime.Object) {
+		runtime.SetCommonLabels(o, factory.ImageName, resNames.ForwarderName, constants.CollectorName)
 	}
 	return factory
 }
 
 func (f *Factory) NewDaemonSet(namespace, name string, trustedCABundle *v1.ConfigMap, tlsProfileSpec configv1.TLSProfileSpec) *apps.DaemonSet {
 	podSpec := f.NewPodSpec(trustedCABundle, f.ForwarderSpec, f.ClusterID, tlsProfileSpec, namespace)
-	ds := factory.NewDaemonSet(namespace, name, name, constants.CollectorName, constants.VectorName, f.MaxUnavailable(), *podSpec, f.CommonLabelInitializer, f.PodLabelVisitor)
+	ds := factory.NewDaemonSet(namespace, name, name, constants.CollectorName, f.ImageName, f.MaxUnavailable(), *podSpec, f.CommonLabelInitializer, f.PodLabelVisitor)
 	ds.Spec.Template.Annotations[constants.AnnotationSecretHash] = f.Secrets.Hash64a()
 	ds.Spec.Template.Annotations[constants.AnnotationConfigMapHash] = f.ConfigMaps.Hash64a()
 	return ds
@@ -121,7 +138,7 @@ func (f *Factory) NewDaemonSet(namespace, name string, trustedCABundle *v1.Confi
 
 func (f *Factory) NewDeployment(namespace, name string, trustedCABundle *v1.ConfigMap, tlsProfileSpec configv1.TLSProfileSpec) *apps.Deployment {
 	podSpec := f.NewPodSpec(trustedCABundle, f.ForwarderSpec, f.ClusterID, tlsProfileSpec, namespace)
-	dpl := factory.NewDeployment(namespace, name, constants.CollectorName, constants.VectorName, 2, *podSpec, f.CommonLabelInitializer, f.PodLabelVisitor)
+	dpl := factory.NewDeployment(namespace, name, constants.CollectorName, f.ImageName, 2, *podSpec, f.CommonLabelInitializer, f.PodLabelVisitor)
 	dpl.Spec.Template.Annotations[constants.AnnotationSecretHash] = f.Secrets.Hash64a()
 	dpl.Spec.Template.Annotations[constants.AnnotationConfigMapHash] = f.ConfigMaps.Hash64a()
 	return dpl
@@ -145,7 +162,6 @@ func (f *Factory) NewPodSpec(trustedCABundle *v1.ConfigMap, spec obs.ClusterLogF
 		Affinity:                      f.Affinity(),
 
 		Volumes: []v1.Volume{
-			{Name: metricsVolumeName, VolumeSource: v1.VolumeSource{Secret: &v1.SecretVolumeSource{SecretName: f.ResourceNames.SecretMetrics}}},
 			{Name: tmpVolumeName, VolumeSource: v1.VolumeSource{EmptyDir: &v1.EmptyDirVolumeSource{Medium: v1.StorageMediumMemory}}},
 		},
 	}
@@ -181,26 +197,16 @@ func (f *Factory) NewPodSpec(trustedCABundle *v1.ConfigMap, spec obs.ClusterLogF
 func (f *Factory) NewCollectorContainer(inputs internalobs.Inputs, outputs internalobs.Outputs, secretVolumes, configmapVolumes []string, clusterID string) *v1.Container {
 	collector := runtime.NewContainer(constants.CollectorName, utils.GetComponentImage(f.ImageName), v1.PullIfNotPresent, f.CollectorSpec.Resources)
 	collector.TerminationMessagePolicy = v1.TerminationMessageFallbackToLogsOnError
-	collector.Ports = []v1.ContainerPort{
-		{
-			Name:          constants.MetricsPortName,
-			ContainerPort: constants.MetricsPort,
-			Protocol:      v1.ProtocolTCP,
-		},
-	}
+	// the env vars common to every collector implementation; the ports,
+	// implementation specific env vars, and volume mounts beyond the common
+	// ones are added by the container visitor
 	collector.Env = []v1.EnvVar{
 		{Name: "COLLECTOR_CONF_HASH", Value: f.ConfigHash},
-		{Name: "K8S_NODE_NAME", ValueFrom: &v1.EnvVarSource{FieldRef: &v1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "spec.nodeName"}}},
-		{Name: "NODE_IPV4", ValueFrom: &v1.EnvVarSource{FieldRef: &v1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "status.hostIP"}}},
 		{Name: "OPENSHIFT_CLUSTER_ID", Value: clusterID},
-		{Name: "POD_IP", ValueFrom: &v1.EnvVarSource{FieldRef: &v1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "status.podIP"}}},
-		{Name: "POD_IPS", ValueFrom: &v1.EnvVarSource{FieldRef: &v1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "status.podIPs"}}},
-		{Name: "VECTOR_RAISE_FD_LIMIT", Value: "true"},
 	}
 	collector.Env = append(collector.Env, utils.GetProxyEnvVars()...)
 
 	collector.VolumeMounts = []v1.VolumeMount{
-		{Name: metricsVolumeName, ReadOnly: true, MountPath: metricsVolumePath},
 		{Name: tmpVolumeName, MountPath: tmpPath},
 	}
 
@@ -221,6 +227,11 @@ func (f *Factory) NewCollectorContainer(inputs internalobs.Inputs, outputs inter
 			// projected sa tokens are created in their own 'token' directory at this path
 			return constants.ServiceAccountSecretPath
 		})
+	}
+
+	// apply the implementation specific changes before returning
+	if f.VisitContainer != nil {
+		f.VisitContainer(collector)
 	}
 
 	return collector

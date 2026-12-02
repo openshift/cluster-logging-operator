@@ -40,3 +40,14 @@ const (
 	ConfigKeyLayout              = "layout"
 	ConfigKeyRegex               = "regex"
 )
+
+// Operator behavior keys shared by the operator types
+const (
+	ConfigKeyOnError       = "on_error"
+	ConfigKeyIf            = "if"
+	ConfigKeyPreset        = "preset"
+	ConfigKeyMapping       = "mapping"
+	ConfigKeyOverwriteText = "overwrite_text"
+	ConfigKeyDropField     = "drop_field"
+	ConfigKeyParseTo       = "parse_to"
+)

@@ -38,12 +38,15 @@ func (c *OtelcCollector) DeployConfigMapForConfig(name, config, clfName, clfYaml
 }
 
 func (c *OtelcCollector) BuildCollectorContainer(b *runtime.ContainerBuilder, nodeName string) *runtime.ContainerBuilder {
-	// the image entrypoint loads ConfigDir/ConfigFile without further args,
-	// the same convention the AddOTELCollector receiver container relies on.
-	// Run as root like the vector image so the framework can write the fake
-	// container logs under /var/log/pods inside this container
+	// the rhosdt collector image's entrypoint defaults to its baked-in
+	// /etc/otelcol/config.yaml: point it at the mounted generated config,
+	// unlike the older AddOTELCollector receiver image which loads
+	// /etc/otel/config.yaml on its own. Run as root like the vector image so
+	// the framework can write the fake container logs under /var/log/pods
+	// inside this container
 	return b.AddEnvVar("NODE_NAME", nodeName).
 		AddRunAsUser(0).
+		WithCmdArgs([]string{"--config", ConfigDir + "/" + ConfigFile}).
 		AddVolumeMount("config", ConfigDir, "", true)
 }
 

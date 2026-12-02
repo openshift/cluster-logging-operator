@@ -101,10 +101,11 @@ var _ = Describe("Factory#Daemonset", func() {
 	)
 	BeforeEach(func() {
 		factory = &Factory{
-			ImageName:     constants.VectorName,
-			Visit:         vector.CollectorVisitor,
-			ResourceNames: coreFactory.ResourceNames(*obsruntime.NewClusterLogForwarder(constants.OpenshiftNS, constants.SingletonName, runtime.Initialize)),
-			isDaemonset:   true,
+			ImageName:      constants.VectorName,
+			Visit:          vector.CollectorVisitor,
+			VisitContainer: vector.ContainerVisitor,
+			ResourceNames:  coreFactory.ResourceNames(*obsruntime.NewClusterLogForwarder(constants.OpenshiftNS, constants.SingletonName, runtime.Initialize)),
+			isDaemonset:    true,
 			ConfigMaps: map[string]*v1.ConfigMap{
 				"bar": {},
 			},
@@ -568,10 +569,11 @@ var _ = Describe("Factory#Deployment", func() {
 	)
 	BeforeEach(func() {
 		factory = &Factory{
-			ImageName:     constants.VectorName,
-			Visit:         vector.CollectorVisitor,
-			ResourceNames: coreFactory.ResourceNames(*obsruntime.NewClusterLogForwarder(constants.OpenshiftNS, constants.SingletonName, runtime.Initialize)),
-			isDaemonset:   false,
+			ImageName:      constants.VectorName,
+			Visit:          vector.CollectorVisitor,
+			VisitContainer: vector.ContainerVisitor,
+			ResourceNames:  coreFactory.ResourceNames(*obsruntime.NewClusterLogForwarder(constants.OpenshiftNS, constants.SingletonName, runtime.Initialize)),
+			isDaemonset:    false,
 			CommonLabelInitializer: func(o runtime.Object) {
 				runtime.SetCommonLabels(o, constants.VectorName, "test", constants.CollectorName)
 			},
@@ -879,8 +881,9 @@ var _ = Describe("Factory#CollectorResourceRequirements", func() {
 
 	BeforeEach(func() {
 		factory = &Factory{
-			ImageName: constants.VectorName,
-			Visit:     vector.CollectorVisitor,
+			ImageName:      constants.VectorName,
+			Visit:          vector.CollectorVisitor,
+			VisitContainer: vector.ContainerVisitor,
 		}
 	})
 	It("should not define any resources when none are specified", func() {
@@ -953,10 +956,11 @@ var _ = Describe("Factory#NewPodSpec Add Cloudwatch STS Resources", func() {
 	)
 	BeforeEach(func() {
 		factory = &Factory{
-			ImageName:     constants.VectorName,
-			Visit:         vector.CollectorVisitor,
-			Secrets:       secrets,
-			ResourceNames: coreFactory.ResourceNames(*obsruntime.NewClusterLogForwarder(constants.OpenshiftNS, constants.SingletonName, runtime.Initialize)),
+			ImageName:      constants.VectorName,
+			Visit:          vector.CollectorVisitor,
+			VisitContainer: vector.ContainerVisitor,
+			Secrets:        secrets,
+			ResourceNames:  coreFactory.ResourceNames(*obsruntime.NewClusterLogForwarder(constants.OpenshiftNS, constants.SingletonName, runtime.Initialize)),
 		}
 	})
 	Context("when collector has a secret containing a credentials key", func() {

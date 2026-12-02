@@ -13,14 +13,51 @@ receivers:
             - /var/log/pods/openshift-logging_kibana-*/*/*
             - /var/log/pods/openshift-logging_logfilesmetricexporter-*/*/*
         start_at: end
+        compression: auto
         max_log_size: 3145728
         include_file_path: true
         operators:
             - type: container
               id: parse_container
-              output: remove_logtag
+              output: extract_level_quoted
               add_metadata_from_filepath: true
               format: crio
+            - type: regex_parser
+              id: extract_level_quoted
+              output: extract_level_unquoted
+              on_error: send_quiet
+              parse_from: body
+              regex: (?i)\b(?:level|severity|lvl)="(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)"
+            - type: regex_parser
+              id: extract_level_unquoted
+              output: default_level
+              if: attributes.level == nil
+              on_error: send_quiet
+              parse_from: body
+              regex: (?i)\b(?:level|severity|lvl)=(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)\b
+            - type: add
+              id: default_level
+              output: parse_severity
+              field: attributes.level
+              if: attributes.level == nil
+              value: default
+            - type: severity_parser
+              id: parse_severity
+              output: remove_logtag
+              drop_field: false
+              mapping:
+                error:
+                    - crit
+                    - critical
+                    - severe
+                fatal:
+                    - emerg
+                    - emergency
+                    - alert
+                info:
+                    - notice
+                    - informational
+              parse_from: attributes.level
             - type: remove
               id: remove_logtag
               output: copy_namespace_compat
@@ -82,14 +119,51 @@ receivers:
             - /var/log/pods/kube*_*/*/*
             - /var/log/pods/openshift*_*/*/*
         start_at: end
+        compression: auto
         max_log_size: 3145728
         include_file_path: true
         operators:
             - type: container
               id: parse_container
-              output: remove_logtag
+              output: extract_level_quoted
               add_metadata_from_filepath: true
               format: crio
+            - type: regex_parser
+              id: extract_level_quoted
+              output: extract_level_unquoted
+              on_error: send_quiet
+              parse_from: body
+              regex: (?i)\b(?:level|severity|lvl)="(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)"
+            - type: regex_parser
+              id: extract_level_unquoted
+              output: default_level
+              if: attributes.level == nil
+              on_error: send_quiet
+              parse_from: body
+              regex: (?i)\b(?:level|severity|lvl)=(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)\b
+            - type: add
+              id: default_level
+              output: parse_severity
+              field: attributes.level
+              if: attributes.level == nil
+              value: default
+            - type: severity_parser
+              id: parse_severity
+              output: remove_logtag
+              drop_field: false
+              mapping:
+                error:
+                    - crit
+                    - critical
+                    - severe
+                fatal:
+                    - emerg
+                    - emergency
+                    - alert
+                info:
+                    - notice
+                    - informational
+              parse_from: attributes.level
             - type: remove
               id: remove_logtag
               output: copy_namespace_compat
@@ -162,7 +236,7 @@ processors:
                   name: k8s.pod.name
                 - from: resource_attribute
                   name: k8s.namespace.name
-    resource/openshift_labels:
+    resource/my_labels:
         attributes:
             - key: openshift.label.key1
               value: value1
@@ -175,14 +249,33 @@ exporters:
         endpoint: https://logging-loki-gateway-http.openshift-logging.svc:8080/api/logs/v1/application/otlp
         tls:
             ca_file: /var/conf/configmap-openshift-service-ca-crt/ca-bundle.crt
+            min_version: VersionTLS12
     otlp_http/output_default_lokistack_audit:
         endpoint: https://logging-loki-gateway-http.openshift-logging.svc:8080/api/logs/v1/audit/otlp
         tls:
             ca_file: /var/conf/configmap-openshift-service-ca-crt/ca-bundle.crt
+            min_version: VersionTLS12
     otlp_http/output_default_lokistack_infrastructure:
         endpoint: https://logging-loki-gateway-http.openshift-logging.svc:8080/api/logs/v1/infrastructure/otlp
         tls:
             ca_file: /var/conf/configmap-openshift-service-ca-crt/ca-bundle.crt
+            min_version: VersionTLS12
+connectors:
+    routing/pipeline:
+        error_mode: ignore
+        table:
+            - context: log
+              condition: resource.attributes["openshift.log.type"] == "application"
+              pipelines:
+                - logs/pipeline_application
+            - context: log
+              condition: resource.attributes["openshift.log.type"] == "audit"
+              pipelines:
+                - logs/pipeline_audit
+            - context: log
+              condition: resource.attributes["openshift.log.type"] == "infrastructure"
+              pipelines:
+                - logs/pipeline_infrastructure
 service:
     pipelines:
         logs/pipeline:
@@ -191,8 +284,21 @@ service:
                 - file_log/input_mytestapp_container
             processors:
                 - k8s_attributes
-                - resource/openshift_labels
+                - resource/my_labels
+            exporters:
+                - routing/pipeline
+        logs/pipeline_application:
+            receivers:
+                - routing/pipeline
             exporters:
                 - otlp_http/output_default_lokistack_application
+        logs/pipeline_audit:
+            receivers:
+                - routing/pipeline
+            exporters:
                 - otlp_http/output_default_lokistack_audit
+        logs/pipeline_infrastructure:
+            receivers:
+                - routing/pipeline
+            exporters:
                 - otlp_http/output_default_lokistack_infrastructure

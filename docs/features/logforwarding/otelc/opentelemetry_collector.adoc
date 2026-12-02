@@ -34,7 +34,9 @@ default vector based collector.
 [NOTE]
 ****
 The otelc implementation requires the Red Hat build of the OpenTelemetry
-operator to be installed on the cluster. The operator is a deployment-order
+operator to be installed on the cluster, in the documented
+`openshift-opentelemetry-operator` namespace: the protected service account
+admission policy admits only the operator installed there. The operator is a deployment-order
 dependency: this operator creates the `OpenTelemetryCollector` custom resource
 describing the collector, and the OpenTelemetry operator owns the resulting
 collector workload. For development clusters the operator can be installed
@@ -103,12 +105,17 @@ full vector feature matrix). The status column uses:
 
 === Outputs
 
+A forwarder selecting the otel collector is rejected at validation when it
+references an output of any type other than LokiStack or OTLP: the
+forwarder's status carries a failing condition naming the output and its
+type, and no collector configuration is generated.
+
 .Output support
 [options="header"]
 |======
 |Feature|otelc|Notes
 |LokiStack|Supported|OTLP HTTP per tenant (application, infrastructure, audit); supports the Otel and default data models
-|OTLP|Supported|OTLP HTTP exporter to the configured URL; compression tuning is honored
+|OTLP|Partial|OTLP HTTP exporter to the configured URL; compression tuning is honored. The output's TLS section (including its trusted CA bundle) and authentication are not mapped to the exporter: it connects with the collector's defaults
 |Azure Monitor Logs|Not supported|
 |Cloudwatch|Not supported|
 |Elasticsearch|Not supported|
@@ -128,7 +135,7 @@ full vector feature matrix). The status column uses:
 |LokiStack bearer token|Supported|Service account token based authentication
 |Output username / password|Not supported|Not mapped to the collector configuration
 |Output client certificates|Not supported|Not mapped to the collector configuration
-|Trusted CA bundles|Supported|Mounted and referenced by the generated configuration
+|Trusted CA bundles|Partial|Mounted and referenced by the generated configuration for LokiStack outputs; not mapped for OTLP outputs
 |======
 
 === Normalizations and transformations
@@ -140,7 +147,7 @@ full vector feature matrix). The status column uses:
 |Observability data model|Supported|`k8s.*`, `openshift.*`, `log.iostream` attributes and `severityText`/`severityNumber`; see the https://github.com/rhobs/observability-data-model/blob/main/cluster-logging.md[data model]
 |ViaQ compatibility attributes|Partial|The deprecated attributes required by consumers are emitted alongside their data model counterparts: `log_type`, `log_source`, `openshift.cluster_id`, `kubernetes.namespace_name`, `kubernetes.pod_name` and `kubernetes.container_name`. The remaining deprecated names (e.g. `kubernetes.host`) are not emitted
 |Static labels (openshift labels filter)|Supported|Forwarded as `openshift.label.*` resource attributes
-|Log level / severity detection|Not supported|The log message is not evaluated for a severity level; `severityText` and `severityNumber` are unset
+|Log level / severity detection|Partial|logfmt-style level tokens (`level=`, `severity=`, `lvl=`) over the full severity vocabulary are evaluated into `severityText`, `severityNumber` and the deprecated `level` attribute, defaulting to `default` when no token matches (matching vector's first detection attempt). The remaining vector detection attempts are gaps pending evaluation: klog headers, grok-style timestamp+level templates, structured patterns (`"level":"x"`, `Value:x`, `EM[0-9]` prefixes) and first-keyword-in-message matching. Severity text preserves the original token case where vector downcases
 |JSON parsing|Not supported|
 |Prune filter|Not supported|
 |Drop filter|Not supported|

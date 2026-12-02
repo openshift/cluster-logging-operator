@@ -25,9 +25,10 @@ var _ = Describe("Input", func() {
 			},
 		}
 
-		// Generate the receivers
-		receiver := container.New(spec)
+		// Generate the receivers and the associated processors
+		receiver, processors := container.New(spec)
 		Expect(receiver).ToNot(BeNil())
+		Expect(processors).To(HaveKey("k8s_attributes"))
 
 		data, err := utilsyaml.Marshal(receiver)
 		Expect(err).To(BeNil())

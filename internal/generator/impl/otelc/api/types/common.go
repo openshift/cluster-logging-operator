@@ -1,5 +1,34 @@
 package types
 
+// ErrorMode determines how a component reacts to errors that occur while
+// evaluating its OTTL conditions
+type ErrorMode string
+
+const (
+	// ErrorModeIgnore ignores condition errors and continues on to the next
+	// condition; the recommended mode
+	ErrorModeIgnore ErrorMode = "ignore"
+
+	// ErrorModePropagate returns the error up the pipeline, dropping the
+	// payload from the collector
+	ErrorModePropagate ErrorMode = "propagate"
+)
+
+// OttlContext is the OTTL context a condition or statement is parsed in;
+// it determines the paths available to the condition
+type OttlContext string
+
+const (
+	OttlContextResource  OttlContext = "resource"
+	OttlContextScope     OttlContext = "scope"
+	OttlContextSpan      OttlContext = "span"
+	OttlContextSpanEvent OttlContext = "spanevent"
+	OttlContextMetric    OttlContext = "metric"
+	OttlContextDataPoint OttlContext = "datapoint"
+	OttlContextLog       OttlContext = "log"
+	OttlContextProfile   OttlContext = "profile"
+)
+
 // TlsClientConfig contains TLS client configuration
 type TlsClientConfig struct {
 	Insecure           bool   `yaml:"insecure,omitempty"`             // Disable TLS verification

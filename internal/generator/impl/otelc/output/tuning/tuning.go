@@ -12,7 +12,12 @@ import (
 
 // Apply maps the shared output tuning options to the exporter's
 // retry configuration: minRetryDuration becomes the initial retry backoff
-// interval and maxRetryDuration the maximum interval.
+// interval and maxRetryDuration the maximum interval. The retries are never
+// stopped: vector, the parity baseline, has no total retry time budget (its
+// retry tuning caps the backoff interval only), so max_elapsed_time is set
+// to 0 to retry indefinitely. This also keeps the collector's validation
+// from rejecting the config: its max_elapsed_time must not be less than the
+// intervals, and its 5m default would reject tuned intervals above that.
 //
 // The remaining tuning options have no otelc equivalent yet and are gaps:
 // durable delivery (AtLeastOnce) requires the file_storage extension to back
@@ -35,5 +40,6 @@ func Apply(e *exporters.OtlpHttp, tuning *obs.BaseOutputTuningSpec) {
 	if tuning.MaxRetryDuration != nil {
 		retry.MaxInterval = tuning.MaxRetryDuration.String()
 	}
+	retry.MaxElapsedTime = "0"
 	e.RetryOnFailure = retry
 }

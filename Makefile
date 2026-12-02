@@ -28,6 +28,7 @@ export NAMESPACE?=openshift-logging
 export LOKI_OPERATOR_CHANNEL?=stable-6.7
 
 IMAGE_LOGGING_VECTOR?=quay.io/openshift-logging/vector:v0.54.0
+IMAGE_OTEL_COLLECTOR?=registry.redhat.io/rhosdt/opentelemetry-collector-rhel9:latest
 IMAGE_VECTOR_RECEIVER?=quay.io/openshift-logging/vector:v0.54.0-devel
 IMAGE_LOGFILEMETRICEXPORTER?=quay.io/openshift-logging/log-file-metric-exporter:latest
 IMAGE_LOGGING_EVENTROUTER?=quay.io/openshift-logging/eventrouter:v0.5.0
@@ -267,6 +268,20 @@ test-functional: test-functional-benchmarker-vector
 	IMAGE_VECTOR_RECEIVER=$(IMAGE_VECTOR_RECEIVER) \
 	RELATED_IMAGE_LOG_FILE_METRIC_EXPORTER=$(IMAGE_LOGFILEMETRICEXPORTER) \
 	go test -race \
+		./test/functional/... \
+		-ginkgo.no-color -timeout=40m -ginkgo.poll-progress-after='45s'
+
+# Runs the functional tests with the otel build tag (see
+# test/functional/impl): the suites converted to the build tag select the
+# otelc collector; the rest deploy the vector collector, so its image is
+# required too. Also requires, for tests that reference it, a cluster with
+# the Red Hat build of the OpenTelemetry operator installed.
+.PHONY: test-functional-otelc
+test-functional-otelc:
+	RELATED_IMAGE_OTEL_COLLECTOR=$(IMAGE_OTEL_COLLECTOR) \
+	RELATED_IMAGE_VECTOR=$(IMAGE_LOGGING_VECTOR) \
+	IMAGE_VECTOR_RECEIVER=$(IMAGE_VECTOR_RECEIVER) \
+	go test -race -tags otel \
 		./test/functional/... \
 		-ginkgo.no-color -timeout=40m -ginkgo.poll-progress-after='45s'
 

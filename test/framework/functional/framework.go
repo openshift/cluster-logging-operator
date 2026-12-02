@@ -82,7 +82,8 @@ type CollectorFunctionalFramework struct {
 	//Secrets associated with outputs to mount into the collector podspec
 	Secrets []*corev1.Secret
 
-	collector CollectorFramework
+	collector     CollectorFramework
+	collectorType obs.CollectorType
 	//VisitConfig allows the Framework to modify the config after generating from logforwardering
 	VisitConfig func(string) string
 
@@ -98,18 +99,18 @@ func NewCollectorFunctionalFramework(testOptions ...client.TestOption) *Collecto
 }
 
 // NewCollectorFunctionalFrameworkUsingCollector returns a framework running the
-// given collector implementation (constants.VectorName or
-// constants.ComponentNameOtelc) as the collector under test
-func NewCollectorFunctionalFrameworkUsingCollector(collectorType string, testOptions ...client.TestOption) *CollectorFunctionalFramework {
+// given collector implementation (obs.CollectorTypeVector or
+// obs.CollectorTypeOtel) as the collector under test
+func NewCollectorFunctionalFrameworkUsingCollector(collectorType obs.CollectorType, testOptions ...client.TestOption) *CollectorFunctionalFramework {
 	test := client.NewTest(testOptions...)
 	return newCollectorFunctionalFramework(test, test.Close, 0, collectorType)
 }
 
 func NewCollectorFunctionalFrameworkUsing(t *client.Test, fnClose func(), verbosity int) *CollectorFunctionalFramework {
-	return newCollectorFunctionalFramework(t, fnClose, verbosity, constants.VectorName)
+	return newCollectorFunctionalFramework(t, fnClose, verbosity, obs.CollectorTypeVector)
 }
 
-func newCollectorFunctionalFramework(t *client.Test, fnClose func(), verbosity int, collectorType string) *CollectorFunctionalFramework {
+func newCollectorFunctionalFramework(t *client.Test, fnClose func(), verbosity int, collectorType obs.CollectorType) *CollectorFunctionalFramework {
 	if level, found := os.LookupEnv("LOG_LEVEL"); found {
 		if i, err := strconv.Atoi(level); err == nil {
 			verbosity = i
@@ -118,7 +119,7 @@ func newCollectorFunctionalFramework(t *client.Test, fnClose func(), verbosity i
 	var collectorImpl CollectorFramework = &frameworkvector.VectorCollector{
 		Test: t,
 	}
-	if collectorType == constants.ComponentNameOtelc {
+	if collectorType == obs.CollectorTypeOtel {
 		collectorImpl = &frameworkotelc.OtelcCollector{
 			Test: t,
 		}
@@ -142,6 +143,7 @@ func newCollectorFunctionalFramework(t *client.Test, fnClose func(), verbosity i
 		Forwarder:     obsruntime.NewClusterLogForwarder(t.NS.Name, testName, runtime.Initialize),
 		closeClient:   fnClose,
 		collector:     collectorImpl,
+		collectorType: collectorType,
 		delayedWriter: delayedWriter,
 	}
 	framework.Forwarder.SetNamespace(t.NS.Name)
@@ -259,7 +261,7 @@ func (f *CollectorFunctionalFramework) DeployWithVisitors(visitors []runtime.Pod
 	debugOutput := false
 	testClient := client.Get().ControllerRuntimeClient()
 	if strings.TrimSpace(f.Conf) == "" {
-		if f.Conf, err = forwarder.GenerateFor(f.collector.String(), string(clfYaml), debugOutput, testClient); err != nil {
+		if f.Conf, err = forwarder.GenerateFor(f.collectorType, string(clfYaml), debugOutput, testClient); err != nil {
 			return err
 		}
 		//mock sources to facilitate functional testing

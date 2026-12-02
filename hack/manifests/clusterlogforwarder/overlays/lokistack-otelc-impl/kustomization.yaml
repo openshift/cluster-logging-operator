@@ -6,7 +6,7 @@ resources:
 patches:
 - patch: |-
     - op: add
-      path: /metadata/annotations/observability.openshift.io~1collector
-      value: otelcol
+      path: /spec/collector/type
+      value: otel
   target:
     kind: ClusterLogForwarder

@@ -8,7 +8,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
-	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/internal/runtime"
 	obsruntime "github.com/openshift/cluster-logging-operator/internal/runtime/observability"
 	framework "github.com/openshift/cluster-logging-operator/test/framework/e2e"
@@ -130,15 +129,15 @@ var _ = Describe("[ClusterLogForwarder] Forward to Lokistack", func() {
 	})
 
 	DescribeTable("should send logs to lokistack's OTLP endpoint when dataModel == Otel",
-		func(collectorImpl string) {
-			if collectorImpl == constants.ComponentNameOtelc {
+		func(collectorImpl obs.CollectorType) {
+			if collectorImpl == obs.CollectorTypeOtel {
 				// the otelc collector requires the OpenTelemetry operator to
 				// own the collector workload: deploy it, or skip the install
 				// when it is already deployed
 				if err := oteloperator.Deploy(e2e); err != nil {
 					Fail(fmt.Sprintf("Unable to deploy the opentelemetry operator: %v", err))
 				}
-				forwarder.Annotations[constants.AnnotationCollectorImplementation] = constants.ComponentNameOtelc
+				forwarder.Spec.Collector.Type = collectorImpl
 			}
 
 			lokiStackOut.LokiStack.DataModel = obs.LokiStackDataModelOpenTelemetry
@@ -152,7 +151,7 @@ var _ = Describe("[ClusterLogForwarder] Forward to Lokistack", func() {
 			// the forwarder; the OpenTelemetry operator deploys the otelc
 			// collector as <forwarder>-collector
 			collectorDaemonSet := forwarder.Name
-			if collectorImpl == constants.ComponentNameOtelc {
+			if collectorImpl == obs.CollectorTypeOtel {
 				collectorDaemonSet = fmt.Sprintf("%s-collector", forwarder.Name)
 			}
 			if err := e2e.WaitForDaemonSet(forwarder.Namespace, collectorDaemonSet); err != nil {
@@ -176,8 +175,8 @@ var _ = Describe("[ClusterLogForwarder] Forward to Lokistack", func() {
 			Expect(err).To(BeNil())
 			Expect(found).To(BeTrue())
 		},
-		Entry("when the collector is vector", ""),
-		Entry("when the collector is otelc", constants.ComponentNameOtelc),
+		Entry("when the collector is vector", obs.CollectorTypeVector),
+		Entry("when the collector is otelc", obs.CollectorTypeOtel),
 	)
 
 	It("should send logs to lokistack when dataModel is not spec'd", func() {

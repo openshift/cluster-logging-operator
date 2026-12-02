@@ -31,10 +31,12 @@ type Collector struct {
 	destDir      api.Path
 	sinceSeconds *int64
 	sinceTime    *metav1.Time
+
+	podLogsSinceSeconds *int64
 }
 
 // NewCollector creates a new namespace resource collector
-func NewCollector(c *client.Client, logger api.Logger, namespaces []string, destDir api.Path, sinceSeconds *int64, sinceTime *metav1.Time) *Collector {
+func NewCollector(c *client.Client, logger api.Logger, namespaces []string, destDir api.Path, sinceSeconds *int64, sinceTime *metav1.Time, podLogsSinceSeconds *int64) *Collector {
 	return &Collector{
 		client:       c,
 		logger:       logger,
@@ -42,6 +44,8 @@ func NewCollector(c *client.Client, logger api.Logger, namespaces []string, dest
 		destDir:      destDir,
 		sinceSeconds: sinceSeconds,
 		sinceTime:    sinceTime,
+
+		podLogsSinceSeconds: podLogsSinceSeconds,
 	}
 }
 
@@ -183,14 +187,21 @@ func (n *Collector) collectPodLogs(ctx context.Context, namespace string, nsDir 
 
 // collectContainerLog collects a single container log
 func (n *Collector) collectContainerLog(ctx context.Context, namespace, podName, containerName string, destDir api.Path, filename string, previous bool) error {
+	// MUST_GATHER_POD_LOGS_SINCE applies to pod logs only; the collector's shared
+	// sinceSeconds/sinceTime fields are left unchanged for any other use.
+	logSinceSeconds, logSinceTime := n.sinceSeconds, n.sinceTime
+	if n.podLogsSinceSeconds != nil {
+		logSinceSeconds, logSinceTime = n.podLogsSinceSeconds, nil
+	}
+
 	logOpts := &corev1.PodLogOptions{
 		Container: containerName,
 		Previous:  previous,
 		// Timestamps restores per-line RFC3339 prefixes, matching the previous
 		// `oc adm inspect`-based gather (LOG-10434).
 		Timestamps:   true,
-		SinceSeconds: n.sinceSeconds,
-		SinceTime:    n.sinceTime,
+		SinceSeconds: logSinceSeconds,
+		SinceTime:    logSinceTime,
 	}
 
 	req := n.client.KubernetesClient.CoreV1().Pods(namespace).GetLogs(podName, logOpts)
@@ -221,18 +232,11 @@ func (n *Collector) collectContainerLog(ctx context.Context, namespace, podName,
 		}
 	}()
 
-	// Stream logs directly to file without buffering in memory
-	bytesWritten, err := io.Copy(logFile, logs)
-	if err != nil {
+	// Stream logs directly to file without buffering in memory.
+	// An empty log file is kept on purpose: it shows the container was collected but
+	// wrote nothing in the requested window, matching the previous `oc adm inspect` gather.
+	if _, err := io.Copy(logFile, logs); err != nil {
 		return fmt.Errorf("failed to write logs: %w", err)
-	}
-
-	// If no data was written, remove the empty file
-	if bytesWritten == 0 {
-		// Close file before removing (ignore error since we're deleting anyway)
-		_ = logFile.Close()
-		// Remove empty file (ignore error since file may not exist)
-		_ = os.Remove(logFilePath.String())
 	}
 
 	return nil

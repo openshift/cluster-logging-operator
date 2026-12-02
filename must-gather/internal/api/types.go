@@ -30,6 +30,11 @@ type Config struct {
 	// SinceTime restricts pod log collection to lines after this absolute timestamp.
 	// Corresponds to --since-time passed to oc adm must-gather.
 	SinceTime *metav1.Time
+
+	// PodLogsSinceSeconds restricts only pod log collection to lines no older than this many seconds.
+	// When set, it is used for pod logs instead of SinceSeconds/SinceTime.
+	// Corresponds to the MUST_GATHER_POD_LOGS_SINCE env var.
+	PodLogsSinceSeconds *int64
 }
 
 // Collector defines the interface for all must-gather collectors

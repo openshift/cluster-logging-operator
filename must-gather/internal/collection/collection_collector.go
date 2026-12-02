@@ -25,10 +25,12 @@ type Collector struct {
 	destDir      api.Path
 	sinceSeconds *int64
 	sinceTime    *metav1.Time
+
+	podLogsSinceSeconds *int64
 }
 
 // NewCollector creates a new CLO resource collector
-func NewCollector(c *client.Client, logger api.Logger, loggingNamespace string, destDir api.Path, sinceSeconds *int64, sinceTime *metav1.Time) *Collector {
+func NewCollector(c *client.Client, logger api.Logger, loggingNamespace string, destDir api.Path, sinceSeconds *int64, sinceTime *metav1.Time, podLogsSinceSeconds *int64) *Collector {
 	return &Collector{
 		client:       c,
 		logger:       logger,
@@ -36,6 +38,8 @@ func NewCollector(c *client.Client, logger api.Logger, loggingNamespace string, 
 		destDir:      destDir,
 		sinceSeconds: sinceSeconds,
 		sinceTime:    sinceTime,
+
+		podLogsSinceSeconds: podLogsSinceSeconds,
 	}
 }
 
@@ -68,7 +72,7 @@ func (c *Collector) Collect(ctx context.Context, gvrs ...schema.GroupVersionReso
 
 	// Collect namespace resources with collection-specific GVRs
 	gvrs = append(gvrs, clfGVR, lfmeGVR)
-	nsCollector := namespace.NewCollector(c.client, c.logger, namespaces, c.destDir, c.sinceSeconds, c.sinceTime)
+	nsCollector := namespace.NewCollector(c.client, c.logger, namespaces, c.destDir, c.sinceSeconds, c.sinceTime, c.podLogsSinceSeconds)
 	return nsCollector.Collect(ctx, gvrs...)
 }
 

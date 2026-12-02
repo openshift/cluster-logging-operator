@@ -26,6 +26,14 @@ type Config struct {
 	// end of Rates.
 	RateStep int
 	MaxRate  int
+	// SweepSafety is the fraction the horizontal and regression sweeps back
+	// off from the measured ceiling (BENCHMARK_SWEEP_SAFETY, in [0, 1));
+	// 0.2 sweeps at 80% of it.
+	SweepSafety float64
+	// MessageBytes pads the payload templates so each rendered log line is
+	// about this many bytes (BENCHMARK_MESSAGE_BYTES); 0 leaves them unpadded
+	// (about 108 bytes on average).
+	MessageBytes int
 	// RunDuration is how long each rate is driven.
 	RunDuration time.Duration
 	// SettleDuration is the pause after a run before results are sampled.
@@ -88,9 +96,11 @@ var DefaultLoaders = []int{10, 20, 30, 40, 50, 60, 70, 80}
 func LoadConfig() (Config, error) {
 	cfg := Config{
 		RunBenchmark:    os.Getenv("RUN_BENCHMARK_TESTS") == "true",
-		Rates:           []int{1000, 2000, 4000, 8000, 10000, 12000, 14000, 16000},
+		Rates:           []int{1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000},
 		RateStep:        2000,
 		MaxRate:         40000,
+		SweepSafety:     0.2,
+		MessageBytes:    512,
 		RunDuration:     2 * time.Minute,
 		SettleDuration:  15 * time.Second,
 		SampleInterval:  5 * time.Second,
@@ -126,6 +136,22 @@ func LoadConfig() (Config, error) {
 	if v, ok := os.LookupEnv("BENCHMARK_MAX_RATE"); ok {
 		if cfg.MaxRate, err = parsePositiveInt("BENCHMARK_MAX_RATE", v); err != nil {
 			return Config{}, err
+		}
+	}
+	if v, ok := os.LookupEnv("BENCHMARK_SWEEP_SAFETY"); ok {
+		if cfg.SweepSafety, err = parseFloatAtLeast("BENCHMARK_SWEEP_SAFETY", v, 0); err != nil {
+			return Config{}, err
+		}
+		if cfg.SweepSafety >= 1 {
+			return Config{}, fmt.Errorf("BENCHMARK_SWEEP_SAFETY: must be below 1, got %q", v)
+		}
+	}
+	if v, ok := os.LookupEnv("BENCHMARK_MESSAGE_BYTES"); ok {
+		if cfg.MessageBytes, err = strconv.Atoi(strings.TrimSpace(v)); err != nil {
+			return Config{}, fmt.Errorf("BENCHMARK_MESSAGE_BYTES: invalid integer %q: %w", v, err)
+		}
+		if cfg.MessageBytes < 0 {
+			return Config{}, fmt.Errorf("BENCHMARK_MESSAGE_BYTES: must not be negative, got %q", v)
 		}
 	}
 	if v, ok := os.LookupEnv("BENCHMARK_LOADERS"); ok {

@@ -248,8 +248,14 @@ type Baseline struct {
 	Seed             int64  `json:"seed"`
 	// RunDuration is the per-rung emission window, as a Go duration string.
 	RunDuration string `json:"runDuration"`
-	// Ceiling is the aggregate rate (lps) the horizontal sweep divides.
-	Ceiling      int   `json:"ceiling"`
+	// Ceiling is the measured single-container ceiling (lps). SweepRate is
+	// the aggregate rate the horizontal sweep divided: the ceiling backed off
+	// by BENCHMARK_SWEEP_SAFETY. Gate runs sweep at SweepRate.
+	Ceiling   int `json:"ceiling"`
+	SweepRate int `json:"sweepRate,omitempty"`
+	// MessageBytes is the approximate log line size the payload was padded
+	// to; 0 (including baselines recorded before padding) means unpadded.
+	MessageBytes int   `json:"messageBytes"`
 	LoaderCounts []int `json:"loaderCounts"`
 	// SweepOrderSeed and SweepOrder record the shuffled order the sweep ran
 	// in (replay with BENCHMARK_ORDER_SEED). Horizontal is stored sorted by

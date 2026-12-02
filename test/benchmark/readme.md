@@ -44,8 +44,10 @@ your environment.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BENCHMARK_RATES` | `1000,2000,4000,8000,10000,12000,14000,16000` | records/sec rungs (singlecontainer) |
+| `BENCHMARK_RATES` | `1000,2000,3000,4000,5000,6000,7000,8000,10000,12000,14000,16000` | records/sec rungs (singlecontainer) |
+| `BENCHMARK_MESSAGE_BYTES` | `512` | approximate size of each rendered log line: templates are padded with a neutral ` pad=<filler>` field before the `loader=… seq=…` suffix (no level keywords, so level detection is unchanged); `0` leaves them unpadded (about 108 bytes); gate runs reuse the baseline's `messageBytes` |
 | `BENCHMARK_RATE_STEP` | `2000` | after `BENCHMARK_RATES`, a node with no loss keeps stepping up by this much until it loses records; `0` stops at the end of the list |
+| `BENCHMARK_SWEEP_SAFETY` | `0.2` | fraction the horizontal and regression sweeps back off from the measured ceiling (0.2 sweeps at 80% of it, rounded down to 100 lps); gate runs reuse the baseline's recorded `sweepRate` |
 | `BENCHMARK_MAX_RATE` | `40000` | safety cap on that climb; a node that reaches it without loss reports its ceiling as a lower bound |
 | `BENCHMARK_RUN_DURATION` | `2m` | emission window per rung |
 | `BENCHMARK_SETTLE_DURATION` | `15s` | receiver count must be stable this long |

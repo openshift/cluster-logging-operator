@@ -257,3 +257,25 @@ var _ = Describe("ComputeNodeCeilingBounded", func() {
 		Expect(ComputeNodeCeilingBounded(rungs, 0.01)).To(Equal(map[string]bool{"a": true, "b": false}))
 	})
 })
+
+var _ = Describe("SweepRate", func() {
+	DescribeTable("backs off from the ceiling by the safety factor, rounded down to 100 lps",
+		func(ceiling int, safety float64, want int) {
+			Expect(SweepRate(ceiling, safety)).To(Equal(want))
+		},
+		Entry("20% below 18,000", 18000, 0.2, 14400),
+		Entry("rounds down to a whole 100", 17000, 0.2, 13600),
+		Entry("rounds down, not to nearest", 12345, 0.2, 9800),
+		Entry("no safety factor", 16000, 0.0, 16000),
+		Entry("never below 100 lps", 100, 0.5, 100),
+	)
+})
+
+var _ = Describe("BaselineSweepRate", func() {
+	It("uses the recorded sweep rate", func() {
+		Expect(BaselineSweepRate(Baseline{Ceiling: 18000, SweepRate: 14400})).To(Equal(14400))
+	})
+	It("falls back to the ceiling for a baseline recorded before the safety factor", func() {
+		Expect(BaselineSweepRate(Baseline{Ceiling: 16000})).To(Equal(16000))
+	})
+})

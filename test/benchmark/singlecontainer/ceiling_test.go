@@ -33,12 +33,13 @@ var _ = Describe("[benchmark] viaq v1 single-container throughput ceiling", Labe
 	})
 
 	It("measures cpu, memory and loss while stepping up single-loader load", func() {
-		doc := support.NewPayloadConfigDoc(cfg.Seed)
+		doc := support.NewPayloadConfigDoc(cfg.Seed).PaddedTo(cfg.MessageBytes)
 		result := support.SuiteResult{
 			Suite:          "singlecontainer",
 			Timestamp:      time.Now(),
 			Seed:           cfg.Seed,
 			ClusterVersion: support.ClusterVersion(),
+			MessageBytes:   cfg.MessageBytes,
 		}
 
 		nodes, err := support.ResolveNodes(cfg.Nodes)

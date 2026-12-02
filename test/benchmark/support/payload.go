@@ -1,6 +1,9 @@
 package support
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 const (
 	// SeqPlaceholder is replaced by the load-client with a per-process
@@ -50,6 +53,40 @@ func NewPayloadConfigDoc(seed int64) PayloadConfigDoc {
 			{Weight: 0.05, Message: `successfully reconciled deployment frontend` + idSuffix},
 		},
 	}
+}
+
+// renderedSuffixBytes estimates the rendered size of idSuffix plus the
+// newline the load-client adds: " loader=" + a 1-digit id + " seq=" + a
+// 7-digit sequence number + "\n". Sequence numbers start at 0, so early lines
+// come out a few bytes shorter.
+const renderedSuffixBytes = len(" loader=") + 1 + len(" seq=") + 7 + 1
+
+// padFiller is the padding alphabet. It contains no level keywords (error,
+// warn, info, ...), so padding cannot change level detection.
+const padFiller = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+// PaddedTo returns a copy of the document whose messages are padded so a
+// rendered line, as the load-client writes it, is about lineBytes long. The
+// padding is a " pad=<filler>" field inserted before the loader/seq suffix, so
+// each message's start (what level detection reads) and the suffix the
+// receiver counts stay unchanged. Templates already that long, and a
+// lineBytes of 0, are left as they are.
+func (d PayloadConfigDoc) PaddedTo(lineBytes int) PayloadConfigDoc {
+	out := PayloadConfigDoc{Seed: d.Seed, Templates: make([]PayloadTemplate, len(d.Templates))}
+	for i, t := range d.Templates {
+		out.Templates[i] = t
+		body, ok := strings.CutSuffix(t.Message, idSuffix)
+		if !ok {
+			continue
+		}
+		need := lineBytes - len(body) - len(" pad=") - renderedSuffixBytes
+		if need <= 0 {
+			continue
+		}
+		pad := strings.Repeat(padFiller, need/len(padFiller)+1)[:need]
+		out.Templates[i].Message = body + " pad=" + pad + idSuffix
+	}
+	return out
 }
 
 // JSON encodes the document for the payload ConfigMap.

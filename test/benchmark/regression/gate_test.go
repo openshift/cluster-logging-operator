@@ -34,13 +34,16 @@ const (
 // times, then the horizontal sweep dividing ceiling across each loader count,
 // in the order orderSeed shuffles them into.
 type plan struct {
-	rate        int
-	reps        int
-	ceiling     int
-	loaders     []int
-	seed        int64
-	orderSeed   int64
-	runDuration time.Duration
+	rate      int
+	reps      int
+	ceiling   int
+	sweepRate int
+	// messageBytes is the approximate log line size (0: unpadded).
+	messageBytes int
+	loaders      []int
+	seed         int64
+	orderSeed    int64
+	runDuration  time.Duration
 	// nodes run the rungs, one rung per node at a time.
 	nodes []support.Node
 }
@@ -76,14 +79,16 @@ var _ = Describe("[benchmark] viaq v1 regression gate", Label("benchmark"), func
 		}
 
 		got, failures := measure(cfg, plan{
-			rate:        cfg.RegressionRate,
-			reps:        cfg.RegressionReps,
-			ceiling:     ceiling,
-			loaders:     support.DefaultLoaders,
-			seed:        cfg.Seed,
-			orderSeed:   cfg.OrderSeed,
-			runDuration: cfg.RunDuration,
-			nodes:       resolveNodes(cfg),
+			rate:         cfg.RegressionRate,
+			reps:         cfg.RegressionReps,
+			ceiling:      ceiling,
+			sweepRate:    support.SweepRate(ceiling, cfg.SweepSafety),
+			messageBytes: cfg.MessageBytes,
+			loaders:      support.DefaultLoaders,
+			seed:         cfg.Seed,
+			orderSeed:    cfg.OrderSeed,
+			runDuration:  cfg.RunDuration,
+			nodes:        resolveNodes(cfg),
 		})
 		plotCurves(cfg.ArtifactDir, got, nil)
 		writeCandidate(cfg.ArtifactDir, got)
@@ -152,6 +157,9 @@ func gatePlan(cfg support.Config, base support.Baseline) plan {
 	if !slices.Equal(cfg.Loaders, base.LoaderCounts) {
 		warn("BENCHMARK_LOADERS=%v ignored: gating at the baseline's loader counts %v", cfg.Loaders, base.LoaderCounts)
 	}
+	if cfg.MessageBytes != base.MessageBytes {
+		warn("BENCHMARK_MESSAGE_BYTES=%d ignored: gating with the baseline's line size %d (0: unpadded)", cfg.MessageBytes, base.MessageBytes)
+	}
 	if cfg.Seed != base.Seed {
 		warn("BENCHMARK_SEED=%d ignored: gating with the baseline's seed %d", cfg.Seed, base.Seed)
 	}
@@ -168,8 +176,12 @@ func gatePlan(cfg support.Config, base support.Baseline) plan {
 		rate:    base.FixedRung.Rate,
 		reps:    cfg.RegressionReps,
 		ceiling: base.Ceiling,
-		loaders: base.LoaderCounts,
-		seed:    base.Seed,
+		// The same total rate the baseline swept at, so the curves compare.
+		sweepRate: support.BaselineSweepRate(base),
+		// The baseline's line size: the same bytes per record as measured.
+		messageBytes: base.MessageBytes,
+		loaders:      base.LoaderCounts,
+		seed:         base.Seed,
 		// A fresh order per run (unless BENCHMARK_ORDER_SEED replays one):
 		// the order is not part of what is compared.
 		orderSeed:   cfg.OrderSeed,
@@ -182,7 +194,7 @@ func gatePlan(cfg support.Config, base support.Baseline) plan {
 // completes. Measurement problems that do not abort the run (no resource
 // samples, unfittable curves) are returned as failures.
 func measure(cfg support.Config, p plan) (support.Baseline, []string) {
-	doc := support.NewPayloadConfigDoc(p.seed)
+	doc := support.NewPayloadConfigDoc(p.seed).PaddedTo(p.messageBytes)
 	clusterVersion := support.ClusterVersion()
 	result := support.SuiteResult{
 		Suite:          suiteName,
@@ -190,6 +202,8 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 		Seed:           p.seed,
 		ClusterVersion: clusterVersion,
 		Ceiling:        p.ceiling,
+		SweepRate:      p.sweepRate,
+		MessageBytes:   p.messageBytes,
 		SweepOrderSeed: p.orderSeed,
 	}
 	var (
@@ -215,6 +229,7 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 
 	// One queue: the fixed-rung repetitions, then the sweep in shuffled order.
 	// Each node runs one rung at a time, so rungs never share a node.
+	fmt.Fprintf(GinkgoWriter, "ceiling %d lps; sweeping at %d lps\n", p.ceiling, p.sweepRate)
 	order := support.SweepOrder(p.loaders, p.orderSeed)
 	fmt.Fprintf(GinkgoWriter, "sweep order %v (replay with BENCHMARK_ORDER_SEED=%d) on %d node(s): %v\n",
 		order, p.orderSeed, len(p.nodes), support.NodeNames(p.nodes))
@@ -230,8 +245,8 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 			describe: fmt.Sprintf("fixed rung %d/%d at %d lps", i+1, p.reps, p.rate)})
 	}
 	for _, n := range order {
-		jobs = append(jobs, job{loaders: n, total: p.ceiling,
-			describe: fmt.Sprintf("horizontal sweep: %d loaders sharing %d lps", n, p.ceiling)})
+		jobs = append(jobs, job{loaders: n, total: p.sweepRate,
+			describe: fmt.Sprintf("horizontal sweep: %d loaders sharing %d lps", n, p.sweepRate)})
 	}
 	measured := make([]*support.RungResult, len(jobs))
 	errs := support.RunOnNodes(p.nodes, len(jobs), func(i int, node support.Node) {
@@ -296,6 +311,8 @@ func measure(cfg support.Config, p plan) (support.Baseline, []string) {
 		Seed:             p.seed,
 		RunDuration:      p.runDuration.String(),
 		Ceiling:          p.ceiling,
+		SweepRate:        p.sweepRate,
+		MessageBytes:     p.messageBytes,
 		LoaderCounts:     append([]int(nil), p.loaders...),
 		SweepOrderSeed:   p.orderSeed,
 		SweepOrder:       order,

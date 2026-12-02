@@ -22,6 +22,8 @@ var benchmarkEnvVars = []string{
 	"BENCHMARK_NODES",
 	"BENCHMARK_RATE_STEP",
 	"BENCHMARK_MAX_RATE",
+	"BENCHMARK_SWEEP_SAFETY",
+	"BENCHMARK_MESSAGE_BYTES",
 	"BENCHMARK_SEED",
 	"BENCHMARK_LOAD_CLIENT_IMAGE",
 	"ARTIFACT_DIR",
@@ -58,7 +60,7 @@ var _ = Describe("LoadConfig", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(cfg.RunBenchmark).To(BeFalse(), "RunBenchmark: want false when RUN_BENCHMARK_TESTS is unset")
-		Expect(cfg.Rates).To(Equal([]int{1000, 2000, 4000, 8000, 10000, 12000, 14000, 16000}))
+		Expect(cfg.Rates).To(Equal([]int{1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000}))
 		Expect(cfg.RunDuration).To(Equal(2 * time.Minute))
 		Expect(cfg.SettleDuration).To(Equal(15 * time.Second))
 		Expect(cfg.SampleInterval).To(Equal(5 * time.Second))
@@ -73,7 +75,40 @@ var _ = Describe("LoadConfig", func() {
 		Expect(cfg.Nodes).To(BeEmpty(), "Nodes: want empty (discover workers) when unset")
 		Expect(cfg.RateStep).To(Equal(2000))
 		Expect(cfg.MaxRate).To(Equal(40000))
+		Expect(cfg.SweepSafety).To(Equal(0.2))
+		Expect(cfg.MessageBytes).To(Equal(512))
 	})
+
+	It("reads the message size, where 0 means unpadded", func() {
+		setEnv("BENCHMARK_MESSAGE_BYTES", "0")
+		cfg, err := LoadConfig()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cfg.MessageBytes).To(BeZero())
+	})
+
+	It("rejects a negative message size", func() {
+		setEnv("BENCHMARK_MESSAGE_BYTES", "-1")
+		_, err := LoadConfig()
+		Expect(err).To(MatchError(ContainSubstring("BENCHMARK_MESSAGE_BYTES")))
+	})
+
+	It("reads the sweep safety factor", func() {
+		setEnv("BENCHMARK_SWEEP_SAFETY", "0.3")
+		cfg, err := LoadConfig()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cfg.SweepSafety).To(Equal(0.3))
+	})
+
+	DescribeTable("rejects a sweep safety factor outside [0, 1)",
+		func(value string) {
+			setEnv("BENCHMARK_SWEEP_SAFETY", value)
+			_, err := LoadConfig()
+			Expect(err).To(MatchError(ContainSubstring("BENCHMARK_SWEEP_SAFETY")))
+		},
+		Entry("negative", "-0.1"),
+		Entry("one", "1"),
+		Entry("not a number", "lots"),
+	)
 
 	It("reads the ladder step and cap", func() {
 		setEnv("BENCHMARK_RATE_STEP", "4000")

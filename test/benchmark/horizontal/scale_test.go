@@ -39,14 +39,20 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 		if err != nil {
 			Fail(fmt.Sprintf("cannot resolve ceiling (run the singlecontainer suite or set BENCHMARK_CEILING): %v", err))
 		}
+		// Sweep below the measured ceiling (the highest lossless rate) by the
+		// safety factor, leaving margin for a slower or busier node.
+		sweep := support.SweepRate(ceiling, cfg.SweepSafety)
+		fmt.Fprintf(GinkgoWriter, "ceiling %d lps; sweeping at %d lps (%.0f%% safety factor)\n", ceiling, sweep, cfg.SweepSafety*100)
 
-		doc := support.NewPayloadConfigDoc(cfg.Seed)
+		doc := support.NewPayloadConfigDoc(cfg.Seed).PaddedTo(cfg.MessageBytes)
 		result := support.SuiteResult{
 			Suite:          "horizontal",
 			Timestamp:      time.Now(),
 			Seed:           cfg.Seed,
 			ClusterVersion: support.ClusterVersion(),
 			Ceiling:        ceiling,
+			SweepRate:      sweep,
+			MessageBytes:   cfg.MessageBytes,
 			SweepOrderSeed: cfg.OrderSeed,
 		}
 
@@ -68,8 +74,8 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 			order, cfg.OrderSeed, len(nodes), support.NodeNames(nodes))
 		errs := support.RunOnNodes(nodes, len(order), func(i int, node support.Node) {
 			n := order[i]
-			fmt.Fprintf(GinkgoWriter, "%d loaders sharing %d lps on %s\n", n, ceiling, node.Name)
-			rung := runRung(n, ceiling, cfg, doc, node)
+			fmt.Fprintf(GinkgoWriter, "%d loaders sharing %d lps on %s\n", n, sweep, node.Name)
+			rung := runRung(n, sweep, cfg, doc, node)
 
 			mu.Lock()
 			defer mu.Unlock()
@@ -81,7 +87,7 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 
 			if rung.LossRatio > cfg.MaxLossRatio {
 				failures = append(failures, fmt.Sprintf("loss %.4f with %d loaders sharing %d lps exceeded the ceiling criterion %.4f",
-					rung.LossRatio, n, ceiling, cfg.MaxLossRatio))
+					rung.LossRatio, n, sweep, cfg.MaxLossRatio))
 			}
 			if rung.Resources.Samples == 0 {
 				failures = append(failures, fmt.Sprintf("no resource samples collected with %d loaders (source=%s); check metrics access",

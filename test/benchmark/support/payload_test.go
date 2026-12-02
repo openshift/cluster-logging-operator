@@ -77,3 +77,49 @@ var _ = Describe("NewPayloadConfigDoc", func() {
 		Expect(first).To(HaveKey("message"))
 	})
 })
+
+var _ = Describe("PayloadConfigDoc.PaddedTo", func() {
+	render := func(msg string) string {
+		return strings.NewReplacer(LoaderIDPlaceholder, "0", SeqPlaceholder, "1234567").Replace(msg) + "\n"
+	}
+	base := NewPayloadConfigDoc(1)
+
+	It("pads every rendered line to about the requested size", func() {
+		for _, t := range base.PaddedTo(512).Templates {
+			Expect(len(render(t.Message))).To(BeNumerically("~", 512, 2), t.Message)
+		}
+	})
+
+	It("keeps each message's start, its weight and the loader/seq suffix intact", func() {
+		padded := base.PaddedTo(512)
+		Expect(padded.Seed).To(Equal(base.Seed))
+		for i, t := range padded.Templates {
+			orig := strings.TrimSuffix(base.Templates[i].Message, idSuffix)
+			Expect(t.Message).To(HavePrefix(orig))
+			Expect(t.Message).To(HaveSuffix(idSuffix))
+			Expect(t.Weight).To(Equal(base.Templates[i].Weight))
+			Expect(render(t.Message)).To(MatchRegexp(`loader=[0-9]* seq=[0-9]*\n$`))
+		}
+	})
+
+	It("pads with text that cannot change level detection", func() {
+		for i, t := range base.PaddedTo(512).Templates {
+			orig := strings.TrimSuffix(base.Templates[i].Message, idSuffix)
+			pad := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(t.Message, orig), idSuffix))
+			for _, word := range []string{"err", "warn", "info", "debug", "trace", "fatal", "crit", "notice", "emerg", "alert", "panic"} {
+				Expect(pad).ToNot(ContainSubstring(word))
+			}
+		}
+	})
+
+	It("leaves the templates unchanged for a size of zero or below their length", func() {
+		Expect(base.PaddedTo(0)).To(Equal(base))
+		Expect(base.PaddedTo(50)).To(Equal(base))
+	})
+
+	It("does not modify the original document", func() {
+		before := NewPayloadConfigDoc(1)
+		base.PaddedTo(512)
+		Expect(base).To(Equal(before))
+	})
+})

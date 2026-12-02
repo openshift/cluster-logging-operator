@@ -70,6 +70,12 @@ type SuiteResult struct {
 	ClusterVersion string       `json:"clusterVersion"`
 	Rungs          []RungResult `json:"rungs"`
 	Ceiling        int          `json:"ceiling"`
+	// MessageBytes is the approximate rendered log line size the payload was
+	// padded to (BENCHMARK_MESSAGE_BYTES); 0 means unpadded.
+	MessageBytes int `json:"messageBytes"`
+	// SweepRate is the total rate a horizontal sweep ran at: Ceiling backed
+	// off by BENCHMARK_SWEEP_SAFETY. Zero for the single-container ladder.
+	SweepRate int `json:"sweepRate,omitempty"`
 	// NodeCeilings is each node's own ladder ceiling (singlecontainer, one
 	// ladder per node); Ceiling is then the lowest of them.
 	NodeCeilings map[string]int `json:"nodeCeilings,omitempty"`
@@ -146,6 +152,26 @@ func ComputeNodeCeilingBounded(rungs []RungResult, maxLoss float64) map[string]b
 		out[r.Node] = out[r.Node] || r.LossRatio > maxLoss
 	}
 	return out
+}
+
+// SweepRate is the total rate a horizontal sweep runs at: the measured
+// ceiling backed off by the safety factor (0.2 runs at 80% of it), rounded
+// down to a whole 100 lps and never below 100. The ceiling is the highest
+// lossless rate, so sweeping right at it leaves no margin for a slower or
+// busier node.
+func SweepRate(ceiling int, safety float64) int {
+	rate := int(float64(ceiling)*(1-safety)) / 100 * 100
+	return max(rate, 100)
+}
+
+// BaselineSweepRate is the total rate the baseline's sweep ran at, which gate
+// runs reuse. Baselines recorded before the safety factor swept at the
+// ceiling itself.
+func BaselineSweepRate(b Baseline) int {
+	if b.SweepRate > 0 {
+		return b.SweepRate
+	}
+	return b.Ceiling
 }
 
 // LowestCeiling is the smallest of the per-node ceilings, or 0 when there are

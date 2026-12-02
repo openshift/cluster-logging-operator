@@ -31,6 +31,9 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 		if !cfg.RunBenchmark {
 			Skip("set RUN_BENCHMARK_TESTS=true")
 		}
+		if cfg.EnvFile != "" {
+			fmt.Fprintf(GinkgoWriter, "settings file %s: %v\n", cfg.EnvFile, cfg.EnvFileSettings)
+		}
 	})
 
 	It("divides the single-container ceiling across N loaders", func() {

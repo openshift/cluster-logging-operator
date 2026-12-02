@@ -42,6 +42,29 @@ your environment.
 
 ## Tuning (environment variables)
 
+Every `BENCHMARK_*` setting below can also be set in the settings file
+`test/benchmark/benchmark.env`, which the suites read before every run.
+That is how a PR runs its benchmark with different settings in CI: edit the
+file in the PR, and the change is reviewed with the code. Precedence is
+environment variable, then the file, then the built-in default. The file is
+committed with every setting commented out. Rules:
+
+- One `KEY=VALUE` per line; blank lines, `#` comments, a leading `export `
+  and quotes around the value are allowed.
+- Only `BENCHMARK_*` tuning settings. `RUN_BENCHMARK_TESTS`,
+  `BENCHMARK_REGENERATE_BASELINE` and `BENCHMARK_ENV_FILE` are rejected:
+  whether to run, and whether to rewrite the baseline, come from the job.
+- A misspelled or unknown key, a duplicate, or an invalid value is an error.
+  The suites read their settings before checking `RUN_BENCHMARK_TESTS`, so a
+  broken file also fails the ordinary `make test-unit` run.
+- Each benchmark run logs the file it read and the settings that took effect.
+- `BENCHMARK_ENV_FILE=<path>` reads a different file (it must exist).
+
+Gate runs ignore the settings that describe what to measure (rates, sweep
+rate and safety factor, loaders, payload seed, duration, message size) in
+favour of the baseline's, logging a warning for most. `BENCHMARK_ORDER_SEED`
+still applies, so a gate run can be replayed in the same order.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `BENCHMARK_RATES` | `1000,2000,3000,4000,5000,6000,7000,8000,10000,12000,14000,16000` | records/sec rungs (singlecontainer) |

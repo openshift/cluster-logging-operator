@@ -76,6 +76,12 @@ type Config struct {
 	// exactly "true": the regression suite rewrites the baseline artifact
 	// instead of gating against it.
 	RegenerateBaseline bool
+
+	// EnvFile is the settings file that was read ("" when none), and
+	// EnvFileSettings the KEY=VALUE settings from it that took effect (the
+	// environment overrides the file).
+	EnvFile         string
+	EnvFileSettings []string
 }
 
 // DefaultLoadClientImage is the loader image. It must be built from a
@@ -94,6 +100,12 @@ var DefaultLoaders = []int{10, 20, 30, 40, 50, 60, 70, 80}
 // would make a run vacuous are rejected too: non-positive rate or loader
 // entries, durations/intervals under 1s, a negative loss ratio or ceiling.
 func LoadConfig() (Config, error) {
+	fileSettings, envFile, err := loadEnvFile()
+	if err != nil {
+		return Config{}, err
+	}
+	lookup, used, unknown := settingsLookup(fileSettings)
+
 	cfg := Config{
 		RunBenchmark:    os.Getenv("RUN_BENCHMARK_TESTS") == "true",
 		Rates:           []int{1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000},
@@ -119,13 +131,12 @@ func LoadConfig() (Config, error) {
 		RegenerateBaseline:       os.Getenv("BENCHMARK_REGENERATE_BASELINE") == "true",
 	}
 
-	var err error
-	if v, ok := os.LookupEnv("BENCHMARK_RATES"); ok {
+	if v, ok := lookup("BENCHMARK_RATES"); ok {
 		if cfg.Rates, err = parseInts("BENCHMARK_RATES", v); err != nil {
 			return Config{}, err
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_RATE_STEP"); ok {
+	if v, ok := lookup("BENCHMARK_RATE_STEP"); ok {
 		if cfg.RateStep, err = strconv.Atoi(strings.TrimSpace(v)); err != nil {
 			return Config{}, fmt.Errorf("BENCHMARK_RATE_STEP: invalid integer %q: %w", v, err)
 		}
@@ -133,12 +144,12 @@ func LoadConfig() (Config, error) {
 			return Config{}, fmt.Errorf("BENCHMARK_RATE_STEP: must not be negative, got %q", v)
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_MAX_RATE"); ok {
+	if v, ok := lookup("BENCHMARK_MAX_RATE"); ok {
 		if cfg.MaxRate, err = parsePositiveInt("BENCHMARK_MAX_RATE", v); err != nil {
 			return Config{}, err
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_SWEEP_SAFETY"); ok {
+	if v, ok := lookup("BENCHMARK_SWEEP_SAFETY"); ok {
 		if cfg.SweepSafety, err = parseFloatAtLeast("BENCHMARK_SWEEP_SAFETY", v, 0); err != nil {
 			return Config{}, err
 		}
@@ -146,7 +157,7 @@ func LoadConfig() (Config, error) {
 			return Config{}, fmt.Errorf("BENCHMARK_SWEEP_SAFETY: must be below 1, got %q", v)
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_MESSAGE_BYTES"); ok {
+	if v, ok := lookup("BENCHMARK_MESSAGE_BYTES"); ok {
 		if cfg.MessageBytes, err = strconv.Atoi(strings.TrimSpace(v)); err != nil {
 			return Config{}, fmt.Errorf("BENCHMARK_MESSAGE_BYTES: invalid integer %q: %w", v, err)
 		}
@@ -154,27 +165,27 @@ func LoadConfig() (Config, error) {
 			return Config{}, fmt.Errorf("BENCHMARK_MESSAGE_BYTES: must not be negative, got %q", v)
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_LOADERS"); ok {
+	if v, ok := lookup("BENCHMARK_LOADERS"); ok {
 		if cfg.Loaders, err = parseInts("BENCHMARK_LOADERS", v); err != nil {
 			return Config{}, err
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_RUN_DURATION"); ok {
+	if v, ok := lookup("BENCHMARK_RUN_DURATION"); ok {
 		if cfg.RunDuration, err = parseDuration("BENCHMARK_RUN_DURATION", v); err != nil {
 			return Config{}, err
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_SETTLE_DURATION"); ok {
+	if v, ok := lookup("BENCHMARK_SETTLE_DURATION"); ok {
 		if cfg.SettleDuration, err = parseDuration("BENCHMARK_SETTLE_DURATION", v); err != nil {
 			return Config{}, err
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_SAMPLE_INTERVAL"); ok {
+	if v, ok := lookup("BENCHMARK_SAMPLE_INTERVAL"); ok {
 		if cfg.SampleInterval, err = parseDuration("BENCHMARK_SAMPLE_INTERVAL", v); err != nil {
 			return Config{}, err
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_MAX_LOSS_RATIO"); ok {
+	if v, ok := lookup("BENCHMARK_MAX_LOSS_RATIO"); ok {
 		if cfg.MaxLossRatio, err = strconv.ParseFloat(v, 64); err != nil {
 			return Config{}, fmt.Errorf("BENCHMARK_MAX_LOSS_RATIO: invalid float %q: %w", v, err)
 		}
@@ -182,7 +193,7 @@ func LoadConfig() (Config, error) {
 			return Config{}, fmt.Errorf("BENCHMARK_MAX_LOSS_RATIO: must not be negative, got %q", v)
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_CEILING"); ok {
+	if v, ok := lookup("BENCHMARK_CEILING"); ok {
 		if cfg.Ceiling, err = strconv.Atoi(v); err != nil {
 			return Config{}, fmt.Errorf("BENCHMARK_CEILING: invalid integer %q: %w", v, err)
 		}
@@ -190,17 +201,17 @@ func LoadConfig() (Config, error) {
 			return Config{}, fmt.Errorf("BENCHMARK_CEILING: must not be negative, got %q", v)
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_SEED"); ok {
+	if v, ok := lookup("BENCHMARK_SEED"); ok {
 		if cfg.Seed, err = strconv.ParseInt(v, 10, 64); err != nil {
 			return Config{}, fmt.Errorf("BENCHMARK_SEED: invalid integer %q: %w", v, err)
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_ORDER_SEED"); ok {
+	if v, ok := lookup("BENCHMARK_ORDER_SEED"); ok {
 		if cfg.OrderSeed, err = strconv.ParseInt(strings.TrimSpace(v), 10, 64); err != nil {
 			return Config{}, fmt.Errorf("BENCHMARK_ORDER_SEED: invalid integer %q: %w", v, err)
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_NODES"); ok {
+	if v, ok := lookup("BENCHMARK_NODES"); ok {
 		for _, part := range strings.Split(v, ",") {
 			name := strings.TrimSpace(part)
 			if name == "" {
@@ -209,7 +220,7 @@ func LoadConfig() (Config, error) {
 			cfg.Nodes = append(cfg.Nodes, name)
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_LOAD_CLIENT_IMAGE"); ok {
+	if v, ok := lookup("BENCHMARK_LOAD_CLIENT_IMAGE"); ok {
 		if strings.TrimSpace(v) == "" {
 			return Config{}, fmt.Errorf("BENCHMARK_LOAD_CLIENT_IMAGE: must not be empty")
 		}
@@ -218,33 +229,39 @@ func LoadConfig() (Config, error) {
 	if v, ok := os.LookupEnv("ARTIFACT_DIR"); ok {
 		cfg.ArtifactDir = v
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_REGRESSION_RATE"); ok {
+	if v, ok := lookup("BENCHMARK_REGRESSION_RATE"); ok {
 		if cfg.RegressionRate, err = parsePositiveInt("BENCHMARK_REGRESSION_RATE", v); err != nil {
 			return Config{}, err
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_REGRESSION_REPS"); ok {
+	if v, ok := lookup("BENCHMARK_REGRESSION_REPS"); ok {
 		if cfg.RegressionReps, err = parsePositiveInt("BENCHMARK_REGRESSION_REPS", v); err != nil {
 			return Config{}, err
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_REGRESSION_TOLERANCE"); ok {
+	if v, ok := lookup("BENCHMARK_REGRESSION_TOLERANCE"); ok {
 		if cfg.RegressionTolerance, err = parseFloatAtLeast("BENCHMARK_REGRESSION_TOLERANCE", v, 0); err != nil {
 			return Config{}, err
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_REGRESSION_SLOPE_TOLERANCE"); ok {
+	if v, ok := lookup("BENCHMARK_REGRESSION_SLOPE_TOLERANCE"); ok {
 		if cfg.RegressionSlopeTolerance, err = parseFloatAtLeast("BENCHMARK_REGRESSION_SLOPE_TOLERANCE", v, 0); err != nil {
 			return Config{}, err
 		}
 	}
-	if v, ok := os.LookupEnv("BENCHMARK_REGRESSION_VAR_TOLERANCE"); ok {
+	if v, ok := lookup("BENCHMARK_REGRESSION_VAR_TOLERANCE"); ok {
 		// A ratio limit under 1 would fail a run exactly as noisy as the
 		// baseline, so it is rejected.
 		if cfg.RegressionVarTolerance, err = parseFloatAtLeast("BENCHMARK_REGRESSION_VAR_TOLERANCE", v, 1); err != nil {
 			return Config{}, err
 		}
 	}
+
+	if bad := unknown(); len(bad) > 0 {
+		return Config{}, fmt.Errorf("settings file %s: unknown settings %v (misspelled, or not a benchmark setting)", envFile, bad)
+	}
+	cfg.EnvFile = envFile
+	cfg.EnvFileSettings = used()
 
 	return cfg, nil
 }

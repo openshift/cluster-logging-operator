@@ -48,6 +48,11 @@ func clearBenchmarkEnv() {
 		setEnv(name, "")
 		Expect(os.Unsetenv(name)).To(Succeed(), "unsetting %s", name)
 	}
+	// Point at an empty settings file so the committed
+	// test/benchmark/benchmark.env cannot change the defaults under test.
+	empty := filepath.Join(GinkgoT().TempDir(), "empty.env")
+	Expect(os.WriteFile(empty, nil, 0o644)).To(Succeed())
+	setEnv("BENCHMARK_ENV_FILE", empty)
 }
 
 var _ = Describe("LoadConfig", func() {

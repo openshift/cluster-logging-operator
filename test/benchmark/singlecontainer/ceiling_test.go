@@ -30,6 +30,9 @@ var _ = Describe("[benchmark] viaq v1 single-container throughput ceiling", Labe
 		if !cfg.RunBenchmark {
 			Skip("set RUN_BENCHMARK_TESTS=true")
 		}
+		if cfg.EnvFile != "" {
+			fmt.Fprintf(GinkgoWriter, "settings file %s: %v\n", cfg.EnvFile, cfg.EnvFileSettings)
+		}
 	})
 
 	It("measures cpu, memory and loss while stepping up single-loader load", func() {

@@ -21,6 +21,21 @@ var (
 	idAddLogTypeCompat        = helpers.MakeID("add", "log", "type", "compat")
 	idAddLogSourceCompat      = helpers.MakeID("add", "log", "source", "compat")
 	idAddClusterIDCompat      = helpers.MakeID("add", "cluster", "id", "compat")
+	idExtractLevelQuoted      = helpers.MakeID("extract", "level", "quoted")
+	idExtractLevelUnquoted    = helpers.MakeID("extract", "level", "unquoted")
+	idDefaultLevel            = helpers.MakeID("default", "level")
+	idParseSeverity           = helpers.MakeID("parse", "severity")
+)
+
+// The level token extraction mirrors vector's first level-detection attempt
+// (logfmt-style level=, severity=, lvl= tokens) over vector's severity
+// vocabulary. The quoted and unquoted variants are separate operators
+// because stanza's RE2 regexes cannot backreference the opening quote to
+// require the closing one, and the unquoted form needs a word boundary so
+// prefixes like "debugger" are declined
+const (
+	levelTokenQuoted   = `(?i)\b(?:level|severity|lvl)="(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)"`
+	levelTokenUnquoted = `(?i)\b(?:level|severity|lvl)=(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)\b`
 )
 
 // NewOperators creates the operator pipeline for parsing CRI-O container logs
@@ -41,10 +56,66 @@ func NewOperators(clusterUID, nodeName, logSource, logType string) []operators.O
 		{
 			Type:   operators.OperatorTypeContainer,
 			ID:     idParseContainer,
-			Output: idRemoveLogtag,
+			Output: idExtractLevelQuoted,
 			Config: map[string]interface{}{
 				operators.ConfigKeyFormat:              "crio",
 				operators.ConfigKeyAddMetadataFromPath: true,
+			},
+		},
+
+		// Severity evaluation: extract the level token from the body, then
+		// parse it into the record's severity. The extracted field doubles
+		// as the deprecated ViaQ level attribute
+		{
+			Type:   operators.OperatorTypeRegexParser,
+			ID:     idExtractLevelQuoted,
+			Output: idExtractLevelUnquoted,
+			Config: map[string]interface{}{
+				operators.ConfigKeyParseFrom: "body",
+				operators.ConfigKeyRegex:     levelTokenQuoted,
+				// unmatched messages are the common case: continue quietly
+				operators.ConfigKeyOnError: "send_quiet",
+			},
+		},
+		{
+			Type:   operators.OperatorTypeRegexParser,
+			ID:     idExtractLevelUnquoted,
+			Output: idDefaultLevel,
+			Config: map[string]interface{}{
+				operators.ConfigKeyParseFrom: "body",
+				operators.ConfigKeyRegex:     levelTokenUnquoted,
+				// only try the unquoted form when the quoted one declined
+				operators.ConfigKeyIf:      "attributes.level == nil",
+				operators.ConfigKeyOnError: "send_quiet",
+			},
+		},
+		{
+			Type:   operators.OperatorTypeAdd,
+			ID:     idDefaultLevel,
+			Output: idParseSeverity,
+			Config: map[string]interface{}{
+				operators.ConfigKeyField: "attributes.level",
+				operators.ConfigKeyValue: "default",
+				operators.ConfigKeyIf:    "attributes.level == nil",
+			},
+		},
+		{
+			Type:   operators.OperatorTypeSeverityParser,
+			ID:     idParseSeverity,
+			Output: idRemoveLogtag,
+			Config: map[string]interface{}{
+				operators.ConfigKeyParseFrom: "attributes.level",
+				// keep the field as the deprecated level attribute
+				operators.ConfigKeyDropField: false,
+				// severityText keeps the original token; severityNumber maps
+				// to the OTel band. Vector's vocabulary beyond the default
+				// preset (emerg/emergency, alert, crit/critical, severe,
+				// notice, informational) maps into the nearest OTel band
+				operators.ConfigKeyMapping: map[string]interface{}{
+					"fatal": []interface{}{"emerg", "emergency", "alert"},
+					"error": []interface{}{"crit", "critical", "severe"},
+					"info":  []interface{}{"notice", "informational"},
+				},
 			},
 		},
 

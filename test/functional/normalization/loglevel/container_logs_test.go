@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/openshift/cluster-logging-operator/test/framework/functional"
+	testfw "github.com/openshift/cluster-logging-operator/test/functional/impl"
 	testruntime "github.com/openshift/cluster-logging-operator/test/runtime/observability"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -21,7 +22,12 @@ var _ = Describe("[functional][normalization][loglevel] tests for message format
 	)
 
 	BeforeEach(func() {
-		framework = functional.NewCollectorFunctionalFramework()
+		// the collector under test is selected by the build tag
+		// (-tags vector or -tags otel); the entries below that the otelc
+		// pipeline cannot yet evaluate fail by design to identify the
+		// gaps — see the log level row in
+		// docs/features/logforwarding/otelc/opentelemetry_collector.adoc
+		framework = functional.NewCollectorFunctionalFrameworkUsingCollector(testfw.LogCollectionType)
 		testruntime.NewClusterLogForwarderBuilder(framework.Forwarder).
 			FromInput(obs.InputTypeApplication).
 			ToHttpOutput().

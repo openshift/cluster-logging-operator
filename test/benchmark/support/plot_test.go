@@ -4,6 +4,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -57,7 +58,7 @@ var _ = Describe("PlotCurves", func() {
 		fits, errs := FitCurves(rungs)
 		Expect(errs).To(BeEmpty())
 		dir := GinkgoT().TempDir()
-		paths, perrs := PlotCurves(dir, "regression", rungs, fits, map[string]Fit{CurveCPUGigacycles: fits[CurveCPUGigacycles]})
+		paths, perrs := PlotCurves(dir, "regression", rungs, fits, map[string]Fit{CurveCPUGigacycles: fits[CurveCPUGigacycles]}, 2*time.Minute)
 		Expect(perrs).To(BeEmpty())
 		Expect(paths).To(ConsistOf(
 			PlotPath(dir, "regression", CurveCPUGigacycles),
@@ -66,6 +67,56 @@ var _ = Describe("PlotCurves", func() {
 		))
 		for _, p := range paths {
 			Expect(p).To(BeAnExistingFile())
+		}
+	})
+})
+
+var _ = Describe("plot display units", func() {
+	It("shows cpu work as cores at the reference clock over the load window", func() {
+		// 840 gigacycles over a 120s window at 3.5 GHz is 2 cores.
+		d := displayFor(CurveCPUGigacycles, 2*time.Minute)
+		Expect(840 * d.scale).To(BeNumerically("~", 2.0, 1e-9))
+		Expect(d.yLabel).To(And(ContainSubstring("cores"), ContainSubstring("3.5 GHz"), ContainSubstring("120 s")))
+	})
+
+	It("shows memory in MiB and time-to-consume in seconds", func() {
+		Expect(float64(512<<20) * displayFor(CurveMemMean, time.Minute).scale).To(BeNumerically("~", 512, 1e-9))
+		Expect(displayFor(CurveMemMean, time.Minute).yLabel).To(Equal("MiB"))
+		Expect(150000 * displayFor(CurveTimeToConsume, time.Minute).scale).To(BeNumerically("~", 150, 1e-9))
+		Expect(displayFor(CurveTimeToConsume, time.Minute).yLabel).To(Equal("seconds"))
+	})
+
+	It("scales a fit's line and points together", func() {
+		f := scaleFit(Fit{Slope: 2, Intercept: 100, ResidualStd: 4, N: 2, Points: []Point{{10, 120}, {20, 140}}}, 0.5)
+		Expect(f).To(Equal(Fit{Slope: 1, Intercept: 50, ResidualStd: 2, N: 2, Points: []Point{{10, 60}, {20, 70}}}))
+	})
+})
+
+var _ = Describe("preciseTicks", func() {
+	labels := func(min, max float64) []string {
+		var out []string
+		for _, t := range (preciseTicks{}).Ticks(min, max) {
+			if t.Label != "" {
+				out = append(out, t.Label)
+			}
+		}
+		return out
+	}
+
+	It("labels every major tick distinctly on a narrow range", func() {
+		got := labels(1.78, 1.92)
+		Expect(got).ToNot(BeEmpty())
+		seen := map[string]bool{}
+		for _, l := range got {
+			Expect(seen).ToNot(HaveKey(l), "duplicate tick label %q in %v", l, got)
+			seen[l] = true
+		}
+	})
+
+	It("uses plain integers for whole-number steps", func() {
+		for _, l := range labels(500, 700) {
+			Expect(l).ToNot(ContainSubstring("e+"))
+			Expect(l).ToNot(ContainSubstring("."))
 		}
 	})
 })

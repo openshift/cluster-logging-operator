@@ -335,7 +335,12 @@ func writeCandidate(artifactDir string, b support.Baseline) {
 // plotCurves writes one PNG per fitted metric, overlaying the baseline's line
 // when base is non-nil. Plotting never fails the run.
 func plotCurves(artifactDir string, got support.Baseline, base map[string]support.Fit) {
-	paths, errs := support.PlotCurves(artifactDir, suiteName, got.Horizontal, got.Curves, base)
+	runDuration, err := time.ParseDuration(got.RunDuration)
+	if err != nil {
+		fmt.Fprintf(GinkgoWriter, "WARNING: run duration %q unusable for plot units: %v\n", got.RunDuration, err)
+		return
+	}
+	paths, errs := support.PlotCurves(artifactDir, suiteName, got.Horizontal, got.Curves, base, runDuration)
 	for _, err := range errs {
 		fmt.Fprintf(GinkgoWriter, "WARNING: %v\n", err)
 	}

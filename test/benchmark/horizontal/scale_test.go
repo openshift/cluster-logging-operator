@@ -104,7 +104,7 @@ var _ = Describe("[benchmark] viaq v1 horizontal load scaling", Label("benchmark
 		}
 
 		fmt.Fprintf(GinkgoWriter, "%s\n", result.Summary())
-		plotCurves(cfg.ArtifactDir, result.Rungs)
+		plotCurves(cfg.ArtifactDir, result.Rungs, cfg.RunDuration)
 		Expect(failures).To(BeEmpty(), "horizontal rung failures:\n%s", strings.Join(failures, "\n"))
 	})
 })
@@ -202,12 +202,12 @@ func runRung(n, total int, cfg support.Config, doc support.PayloadConfigDoc, nod
 
 // plotCurves fits each metric against loader count and writes the plots.
 // Plotting is a reporting aid: problems are logged, never failed.
-func plotCurves(artifactDir string, rungs []support.RungResult) {
+func plotCurves(artifactDir string, rungs []support.RungResult, runDuration time.Duration) {
 	fits, fitErrs := support.FitCurves(rungs)
 	for metric, err := range fitErrs {
 		fmt.Fprintf(GinkgoWriter, "WARNING: no %s curve: %v\n", metric, err)
 	}
-	paths, plotErrs := support.PlotCurves(artifactDir, "horizontal", rungs, fits, nil)
+	paths, plotErrs := support.PlotCurves(artifactDir, "horizontal", rungs, fits, nil, runDuration)
 	for _, err := range plotErrs {
 		fmt.Fprintf(GinkgoWriter, "WARNING: %v\n", err)
 	}

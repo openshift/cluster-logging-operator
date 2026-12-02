@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
+	"time"
 
 	"gonum.org/v1/plot"
 	"gonum.org/v1/plot/plotter"
@@ -37,6 +40,7 @@ func PlotCurve(path, title, xLabel, yLabel string, xs, ys []float64, fit Fit, ba
 	p.Title.Text = title
 	p.X.Label.Text = xLabel
 	p.Y.Label.Text = yLabel
+	p.Y.Tick.Marker = preciseTicks{}
 	p.Legend.Top = true
 	p.Legend.Left = true
 	p.Add(plotter.NewGrid())
@@ -101,35 +105,112 @@ func PlotCurve(path, title, xLabel, yLabel string, xs, ys []float64, fit Fit, ba
 	return nil
 }
 
-// curveLabels are the plot axis labels and titles per metric.
-var curveLabels = map[string]struct{ title, yLabel string }{
-	CurveCPUGigacycles: {"Collector CPU work (total per rung) vs loaders", "gigacycles (CPU-seconds x GHz)"},
-	CurveMemMean:       {"Collector memory (mean) vs loaders", "bytes"},
-	CurveTimeToConsume: {"Time to consume vs loaders", "milliseconds"},
+// ReferenceGHz is the clock speed the CPU plot expresses cores at. The CPU
+// curve is fitted in gigacycles (clock-independent); dividing by the load
+// window and this fixed clock shows it as cores without changing its shape.
+const ReferenceGHz = 3.5
+
+// curveDisplay is how a fitted metric is shown on its plot: the values are
+// multiplied by scale, which converts the stored unit to the plotted one.
+type curveDisplay struct {
+	title, yLabel string
+	scale         float64
+}
+
+// displayFor returns the plot title, axis label and unit scale for metric.
+// runDuration is the rung's emission window, used to express CPU work as
+// cores. Unknown metrics are plotted unscaled.
+func displayFor(metric string, runDuration time.Duration) curveDisplay {
+	switch metric {
+	case CurveCPUGigacycles:
+		secs := runDuration.Seconds()
+		return curveDisplay{
+			title:  "Collector CPU vs loaders",
+			yLabel: fmt.Sprintf("cores at %.1f GHz (CPU work / %.0f s load window)", ReferenceGHz, secs),
+			scale:  1 / (secs * ReferenceGHz),
+		}
+	case CurveMemMean:
+		return curveDisplay{title: "Collector memory (mean) vs loaders", yLabel: "MiB", scale: 1.0 / (1 << 20)}
+	case CurveTimeToConsume:
+		return curveDisplay{title: "Time to consume vs loaders", yLabel: "seconds", scale: 1.0 / 1000}
+	default:
+		return curveDisplay{title: metric + " vs loaders", yLabel: metric, scale: 1}
+	}
+}
+
+// scaleFit converts a fit to plot units: the line, its residual spread and
+// its points all scale linearly.
+func scaleFit(f Fit, k float64) Fit {
+	f.Slope *= k
+	f.Intercept *= k
+	f.ResidualStd *= k
+	if f.Points != nil {
+		pts := make([]Point, len(f.Points))
+		for i, p := range f.Points {
+			pts[i] = Point{X: p.X, Y: p.Y * k}
+		}
+		f.Points = pts
+	}
+	return f
 }
 
 // PlotCurves writes one PNG per fitted metric to
-// PlotPath(artifactDir, suite, metric), overlaying base[metric] when present.
-// It returns the paths written and any per-metric errors; callers warn on
-// errors rather than failing.
-func PlotCurves(artifactDir, suite string, rungs []RungResult, fits, base map[string]Fit) (paths []string, errs []error) {
+// PlotPath(artifactDir, suite, metric), overlaying base[metric] when present,
+// in the display units of displayFor (runDuration is the rung emission
+// window). It returns the paths written and any per-metric errors; callers
+// warn on errors rather than failing.
+func PlotCurves(artifactDir, suite string, rungs []RungResult, fits, base map[string]Fit, runDuration time.Duration) (paths []string, errs []error) {
 	for _, m := range CurveMetrics {
 		fit, ok := fits[m]
 		if !ok {
 			continue
 		}
+		d := displayFor(m, runDuration)
 		var baseFit *Fit
 		if b, ok := base[m]; ok {
-			baseFit = &b
+			scaled := scaleFit(b, d.scale)
+			baseFit = &scaled
 		}
 		xs, ys := CurvePoints(rungs, m)
+		for i := range ys {
+			ys[i] *= d.scale
+		}
 		path := PlotPath(artifactDir, suite, m)
-		labels := curveLabels[m]
-		if err := PlotCurve(path, suite+": "+labels.title, "loaders", labels.yLabel, xs, ys, fit, baseFit); err != nil {
+		if err := PlotCurve(path, suite+": "+d.title, "loaders", d.yLabel, xs, ys, scaleFit(fit, d.scale), baseFit); err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		paths = append(paths, path)
 	}
 	return paths, errs
+}
+
+// preciseTicks is gonum's default tick placement with labels printed to the
+// precision of the tick step. The default labels round to a fixed number of
+// significant digits, so on a narrow range two ticks could share a label
+// (1.85 and 1.9 both shown as "1.9").
+type preciseTicks struct{}
+
+// Ticks implements plot.Ticker.
+func (preciseTicks) Ticks(min, max float64) []plot.Tick {
+	ticks := plot.DefaultTicks{}.Ticks(min, max)
+	var major []float64
+	for _, t := range ticks {
+		if t.Label != "" {
+			major = append(major, t.Value)
+		}
+	}
+	decimals := 0
+	if len(major) >= 2 {
+		step := math.Abs(major[1] - major[0])
+		if step > 0 && step < 1 {
+			decimals = int(math.Ceil(-math.Log10(step) - 1e-9))
+		}
+	}
+	for i := range ticks {
+		if ticks[i].Label != "" {
+			ticks[i].Label = strconv.FormatFloat(ticks[i].Value, 'f', decimals, 64)
+		}
+	}
+	return ticks
 }

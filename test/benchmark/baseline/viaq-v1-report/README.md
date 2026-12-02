@@ -7,10 +7,31 @@ OpenShift 4.22.22 cluster with two m7i.xlarge workers (`ip-10-0-1-90`,
 default settings. The loader was `quay.io/openshift-logging/cluster-logging-load-client:latest`.
 Pacing was exact on every rung, and every rung recorded its CPU.
 
-CPU is reported as **gigacycles**: total collector CPU-seconds from loader
+CPU is gated as **gigacycles**: total collector CPU-seconds from loader
 release until the receiver had every record, times the node's clock speed in
 GHz. Nodes of one instance type can run at different turbo frequencies, and
-gigacycles stay comparable across them where CPU-seconds do not.
+gigacycles stay comparable across them where CPU-seconds do not. For reading,
+the tables show CPU as **cores**, the average cores used over the 120 s load
+window (CPU-seconds ÷ 120) at the node's own clock, next to that clock speed.
+Memory is in MiB.
+
+## Records and bytes
+
+Each record is one log line of about **108 bytes** as the loader writes it to
+stdout: a message drawn from 12 weighted level-detection templates (87
+characters on average, 43–105), plus ` loader=<id> seq=<n>` and a newline. The
+kubelet adds a CRI-O prefix of about 40 bytes (timestamp, stream, flag), so
+the collector reads about **148 bytes per line** from disk.
+
+| Rung | Records | Stdout | Read from disk |
+|---|---|---|---|
+| 1,000 lps for 120 s | 120,000 | ~12 MiB | ~17 MiB |
+| 12,000 lps for 120 s | 1,440,000 | ~149 MiB | ~203 MiB |
+| 16,000 lps for 120 s | 1,920,000 | ~199 MiB | ~271 MiB |
+
+At 16,000 lps that is about 1.7 MB/s of log text, or about 2.4 MB/s of log
+file. These are input sizes; the normalized records the collector sends on
+are larger and were not measured.
 
 | File | What it is |
 |---|---|
@@ -24,49 +45,54 @@ Both nodes climbed the full default ladder in parallel. Neither lost a record
 at any rate, so the ceiling is **at least 16,000 lps**, the top of the ladder.
 It is a lower bound, not a measured limit.
 
-| Rate (lps) | `-135` CPU-s | `-135` GHz | `-135` Gcycles | `-90` CPU-s | `-90` GHz | `-90` Gcycles |
+| Rate (lps) | `-135` cores | `-135` GHz | `-135` Gcycles | `-90` cores | `-90` GHz | `-90` Gcycles |
 |---|---|---|---|---|---|---|
-| 1,000 | 10.4 | 3.51 | 36.6 | 9.8 | 3.71 | 36.3 |
-| 2,000 | 23.6 | 3.42 | 80.8 | 21.3 | 3.74 | 79.6 |
-| 4,000 | 48.4 | 3.77 | 182.5 | 51.9 | 3.66 | 189.6 |
-| 8,000 | 103.3 | 3.77 | 389.1 | 103.4 | 3.67 | 379.4 |
-| 10,000 | 130.6 | 3.77 | 492.3 | 127.6 | 3.77 | 481.1 |
-| 12,000 | 152.2 | 3.78 | 575.8 | 159.7 | 3.73 | 596.5 |
-| 14,000 | 181.0 | 3.78 | 683.8 | 183.3 | 3.71 | 679.5 |
-| 16,000 | 207.4 | 3.79 | 786.1 | 217.5 | 3.58 | 777.9 |
+| 1,000 | 0.09 | 3.51 | 36.6 | 0.08 | 3.71 | 36.3 |
+| 2,000 | 0.20 | 3.42 | 80.8 | 0.18 | 3.74 | 79.6 |
+| 4,000 | 0.40 | 3.77 | 182.5 | 0.43 | 3.66 | 189.6 |
+| 8,000 | 0.86 | 3.77 | 389.1 | 0.86 | 3.67 | 379.4 |
+| 10,000 | 1.09 | 3.77 | 492.3 | 1.06 | 3.77 | 481.1 |
+| 12,000 | 1.27 | 3.78 | 575.8 | 1.33 | 3.73 | 596.5 |
+| 14,000 | 1.51 | 3.78 | 683.8 | 1.53 | 3.71 | 679.5 |
+| 16,000 | 1.73 | 3.79 | 786.1 | 1.81 | 3.58 | 777.9 |
 
-CPU work scales linearly with rate: about 49 gigacycles per 1,000 lps, or
-roughly 400,000 cycles (~108 µs at 3.75 GHz) per record.
+CPU scales linearly with rate: about 0.11 cores per 1,000 lps at these clock
+speeds (49 gigacycles per 1,000 lps), or roughly 400,000 cycles (~108 µs at
+3.75 GHz) per record.
 
 ## Regenerate run (the committed baseline)
 
 Fixed rung, 1,000 lps, 3 repetitions: no loss, median **36.8 gigacycles**
-(36.4–37.0), 9.85 CPU-seconds at 3.76 GHz.
+(36.4–37.0), or 0.082 cores at 3.76 GHz.
 
 Sweep at 16,000 lps total, in shuffled order
 (`BENCHMARK_ORDER_SEED=1796170272088184681`): no loss at any loader count.
 
-| Loaders | Node | CPU-s | GHz | Gcycles | Mem mean (MiB) | Time to consume |
+| Loaders | Node | Cores | GHz | Gcycles | Mem mean (MiB) | Time to consume |
 |---|---|---|---|---|---|---|
-| 10 | -90 | 210.3 | 3.70 | 777.5 | 688 | 139.5 s |
-| 20 | -135 | 210.7 | 3.66 | 771.2 | 520 | 206.6 s |
-| 30 | -90 | 210.9 | 3.62 | 764.1 | 508 | 171.8 s |
-| 40 | -135 | 207.1 | 3.80 | 787.3 | 608 | 174.9 s |
-| 50 | -135 | 211.1 | 3.70 | 780.8 | 574 | 208.4 s |
-| 60 | -90 | 212.3 | 3.63 | 771.4 | 548 | 236.0 s |
-| 70 | -90 | 212.3 | 3.61 | 767.2 | 569 | 239.5 s |
-| 80 | -135 | 212.9 | 3.74 | 795.8 | 526 | 214.5 s |
+| 10 | -90 | 1.75 | 3.70 | 777.5 | 688 | 139.5 s |
+| 20 | -135 | 1.76 | 3.66 | 771.2 | 520 | 206.6 s |
+| 30 | -90 | 1.76 | 3.62 | 764.1 | 508 | 171.8 s |
+| 40 | -135 | 1.73 | 3.80 | 787.3 | 608 | 174.9 s |
+| 50 | -135 | 1.76 | 3.70 | 780.8 | 574 | 208.4 s |
+| 60 | -90 | 1.77 | 3.63 | 771.4 | 548 | 236.0 s |
+| 70 | -90 | 1.77 | 3.61 | 767.2 | 569 | 239.5 s |
+| 80 | -135 | 1.77 | 3.74 | 795.8 | 526 | 214.5 s |
 
 The CPU fit is flat: slope +0.08 gigacycles per loader (about 0.7% across the
-10–80 range), with a residual spread of 9.6 gigacycles (1.2%). Adding loaders
+10–80 range, or 0.0002 cores per loader), with a residual spread of
+9.6 gigacycles (1.2%). Adding loaders
 at a constant total rate costs the collector essentially nothing extra.
 
-### Collector CPU work (total per rung)
+### Collector CPU
 
-The y-axis spans only 765–795 gigacycles, which makes the line look steeper
-than it is.
+The plot shows the gated gigacycles as cores at a fixed 3.5 GHz reference
+clock (gigacycles ÷ 120 s ÷ 3.5), so the fitted line still matches the points.
+That reads slightly higher than the tables' cores, which use each node's own
+3.6–3.8 GHz clock. The y-axis spans only 1.82–1.90 cores, which makes the line
+look steeper than it is.
 
-![Collector CPU gigacycles vs loaders](regression-cpuGigacycles.png)
+![Collector CPU cores vs loaders](regression-cpuGigacycles.png)
 
 ### Collector memory (mean)
 

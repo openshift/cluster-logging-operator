@@ -127,7 +127,10 @@ Written as JSON to `$ARTIFACT_DIR/benchmark/<suite>-results.json`
 `regression-results.json`); the rung table is printed to the test output. The
 horizontal and regression suites also write one PNG per fitted metric,
 `$ARTIFACT_DIR/benchmark/<suite>-<metric>.png` (`cpuGigacycles`, `memMean`,
-`timeToConsumeMs` against loader count). A plot that cannot be drawn is logged
+`timeToConsumeMs` against loader count). Plots are drawn in readable units:
+CPU as cores at a fixed 3.5 GHz reference clock (gigacycles ÷ the emission
+window ÷ 3.5, so the fitted line still matches the points), memory in MiB and
+time-to-consume in seconds. The artifacts and the gate keep the stored units. A plot that cannot be drawn is logged
 as a warning; it never fails a run.
 
 Every rung records `timeToConsumeMs`: the wall-clock from loader release until

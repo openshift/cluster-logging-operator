@@ -11,11 +11,13 @@ import (
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
 	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/internal/runtime"
+	"github.com/openshift/cluster-logging-operator/internal/utils"
 	"github.com/openshift/cluster-logging-operator/test/framework/functional"
 	"github.com/openshift/cluster-logging-operator/test/helpers/splunk"
 	"github.com/openshift/cluster-logging-operator/test/helpers/types"
 	obstestruntime "github.com/openshift/cluster-logging-operator/test/runtime/observability"
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 const SplunkSecretName = "splunk-secret"
@@ -70,6 +72,55 @@ var _ = Describe("Forwarding to Splunk", func() {
 
 		outputTestLog := appLogs[0]
 		Expect(outputTestLog.LogType).To(Equal(string(obs.InputTypeApplication)))
+	})
+
+	It("should truncate application logs larger than the configured max message size", func() {
+		obstestruntime.NewClusterLogForwarderBuilder(framework.Forwarder).
+			FromInput(obs.InputTypeApplication, func(spec *obs.InputSpec) {
+				spec.Name = "small-msg-app"
+				spec.Application.Tuning = &obs.ContainerInputTuningSpec{
+					MaxMessageSize: utils.GetPtr(resource.MustParse("64Ki")),
+				}
+			}).
+			ToSplunkOutput(hecSecretKey, func(output *obs.OutputSpec) {
+				output.Splunk.Index = "main"
+			})
+		framework.Secrets = append(framework.Secrets, secret)
+		Expect(framework.Deploy()).To(BeNil())
+
+		// Wait for splunk to be ready
+		splunk.WaitOnSplunk(framework)
+
+		// Write app logs
+		timestamp := "2020-11-04T18:13:59.061892+00:00"
+		applicationLogLine := functional.NewCRIOLogMessage(timestamp, "This is my test message", false)
+		Expect(framework.WriteMessagesToApplicationLog(applicationLogLine, 1)).To(BeNil())
+
+		// Write large app logs
+		Expect(framework.WriteApplicationLogOfSizeAsPartials(65 * 1024)).To(BeNil())
+
+		//one more normal app log
+		Expect(framework.WriteMessagesToApplicationLog(applicationLogLine, 1)).To(BeNil())
+
+		// Parse the logs
+		var appLogs []types.ApplicationLog
+		logs, err := framework.ReadLogsByTypeFromSplunk(string(obs.InputTypeApplication), 3)
+		Expect(err).To(BeNil())
+		jsonString := fmt.Sprintf("[%s]", strings.Join(logs, ","))
+		err = types.ParseLogsFrom(jsonString, &appLogs, false)
+		Expect(err).To(BeNil(), "Expected no errors parsing the logs")
+
+		Expect(appLogs).To(HaveLen(3), "Expected both normal logs and the truncated oversized log to be forwarded")
+
+		var truncatedLogs []types.ApplicationLog
+		for _, appLog := range appLogs {
+			if strings.Contains(appLog.Message, "..TRUNCATED") {
+				truncatedLogs = append(truncatedLogs, appLog)
+			}
+		}
+		Expect(truncatedLogs).To(HaveLen(1), "Expected exactly one truncated log record")
+		Expect(len(truncatedLogs[0].Message)).To(BeNumerically("<=", 65536+len("..TRUNCATED")),
+			"Expected truncated message size to not exceed the configured max message size plus the truncation marker")
 	})
 
 	Context("timestamp in audit logs", func() {

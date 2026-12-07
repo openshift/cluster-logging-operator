@@ -1581,7 +1581,7 @@ spec:
                               - type: string
                               description: |-
                                 MaxMessageSize  The maximum message length in bytes that a single log event can be when all
-                                partial log lines are merged.  Messages exceeding this limit are dropped.
+                                partial log lines are merged.  Messages exceeding this limit are truncated.
                               pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                               x-kubernetes-int-or-string: true
                             rateLimitPerContainer:
@@ -1667,7 +1667,7 @@ spec:
                                   - type: string
                                   description: |-
                                     MaxMessageSize  The maximum message length in bytes that a single log event can be when all
-                                    partial log lines are merged.  Messages exceeding this limit are dropped.
+                                    partial log lines are merged.  Messages exceeding this limit are truncated.
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                   x-kubernetes-int-or-string: true
                                 rateLimitPerContainer:

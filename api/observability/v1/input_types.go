@@ -104,7 +104,7 @@ type ContainerInputTuningSpec struct {
 	RateLimitPerContainer *LimitSpec `json:"rateLimitPerContainer,omitempty"`
 
 	// MaxMessageSize  The maximum message length in bytes that a single log event can be when all
-	// partial log lines are merged.  Messages exceeding this limit are dropped.
+	// partial log lines are merged.  Messages exceeding this limit are truncated.
 	// +kubebuilder:validation:Optional
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Max Message Size"
 	MaxMessageSize *resource.Quantity `json:"maxMessageSize,omitempty"`

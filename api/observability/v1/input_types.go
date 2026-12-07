@@ -105,6 +105,7 @@ type ContainerInputTuningSpec struct {
 
 	// MaxMessageSize  The maximum message length in bytes that a single log event can be when all
 	// partial log lines are merged.  Messages exceeding this limit are truncated.
+	// Defaults to 256Ki when not specified. Must not exceed 126Mi; values above this maximum are rejected.
 	// +kubebuilder:validation:Optional
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Max Message Size"
 	MaxMessageSize *resource.Quantity `json:"maxMessageSize,omitempty"`

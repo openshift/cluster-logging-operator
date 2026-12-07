@@ -83,7 +83,7 @@ metadata:
     certified: "false"
     console.openshift.io/operator-monitoring-default: "true"
     containerImage: quay.io/openshift-logging/cluster-logging-operator:latest
-    createdAt: "2026-12-07T15:42:55Z"
+    createdAt: "2026-12-07T19:25:21Z"
     description: The Red Hat OpenShift Logging Operator for OCP provides a means for
       configuring and managing log collection and forwarding.
     features.operators.openshift.io/cnf: "false"
@@ -375,6 +375,7 @@ spec:
       - description: |-
           MaxMessageSize  The maximum message length in bytes that a single log event can be when all
           partial log lines are merged.  Messages exceeding this limit are truncated.
+          Defaults to 256Ki when not specified. Must not exceed 126Mi; values above this maximum are rejected.
         displayName: Max Message Size
         path: inputs[0].application.tuning.maxMessageSize
       - description: |-
@@ -428,6 +429,7 @@ spec:
       - description: |-
           MaxMessageSize  The maximum message length in bytes that a single log event can be when all
           partial log lines are merged.  Messages exceeding this limit are truncated.
+          Defaults to 256Ki when not specified. Must not exceed 126Mi; values above this maximum are rejected.
         displayName: Max Message Size
         path: inputs[0].infrastructure.tuning.container.maxMessageSize
       - description: |-

@@ -24,30 +24,38 @@ func ValidateApplication(spec obs.InputSpec) (conditions []metav1.Condition) {
 			internalobs.NewConditionFromPrefix(obs.ConditionTypeValidInputPrefix, spec.Name, false, obs.ReasonMissingSpec, fmt.Sprintf("%s has nil application spec", spec.Name)),
 		}
 	}
-	var messages []string
+	var globFields []string
 	if spec.Application.Excludes != nil {
 		for i, ex := range spec.Application.Excludes {
 			if !globRE.MatchString(ex.Namespace) {
-				messages = append(messages, fmt.Sprintf("excludes[%d].namespace", i))
+				globFields = append(globFields, fmt.Sprintf("excludes[%d].namespace", i))
 			}
 			if !globRE.MatchString(ex.Container) {
-				messages = append(messages, fmt.Sprintf("excludes[%d].container", i))
+				globFields = append(globFields, fmt.Sprintf("excludes[%d].container", i))
 			}
 		}
 	}
 	if spec.Application.Includes != nil {
 		for i, in := range spec.Application.Includes {
 			if !globRE.MatchString(in.Namespace) {
-				messages = append(messages, fmt.Sprintf("includes[%d].namespace", i))
+				globFields = append(globFields, fmt.Sprintf("includes[%d].namespace", i))
 			}
 			if !globRE.MatchString(in.Container) {
-				messages = append(messages, fmt.Sprintf("includes[%d].container", i))
+				globFields = append(globFields, fmt.Sprintf("includes[%d].container", i))
 			}
 		}
 	}
+
+	var messages []string
+	if len(globFields) > 0 {
+		messages = append(messages, fmt.Sprintf("globs must match %q for: %s", globRE, strings.Join(globFields, ",")))
+	}
+	if spec.Application.Tuning != nil {
+		messages = append(messages, validateMaxMessageSize(spec.Application.Tuning.MaxMessageSize)...)
+	}
+
 	if len(messages) > 0 {
-		msg := fmt.Sprintf("globs must match %q for: %s", globRE, strings.Join(messages, ","))
-		conditions = append(conditions, internalobs.NewConditionFromPrefix(obs.ConditionTypeValidInputPrefix, spec.Name, false, obs.ReasonValidationFailure, msg))
+		conditions = append(conditions, internalobs.NewConditionFromPrefix(obs.ConditionTypeValidInputPrefix, spec.Name, false, obs.ReasonValidationFailure, strings.Join(messages, ",")))
 	} else {
 		conditions = append(conditions, internalobs.NewConditionFromPrefix(obs.ConditionTypeValidInputPrefix, spec.Name, true, obs.ReasonValidationSuccess, fmt.Sprintf("input %q is valid", spec.Name)))
 	}

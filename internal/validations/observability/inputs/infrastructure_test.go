@@ -80,4 +80,23 @@ var _ = Describe("#ValidateInfrastructure", func() {
 		}
 		Expect(ValidateInfrastructure(input)).To(HaveCondition(expConditionTypeRE, false, obs.ReasonValidationFailure, "tuning section available only for \"container\" source type, but found node"))
 	})
+
+	Context("of tuning.maxMessageSize", func() {
+		It("should pass when within the maximum allowed limit", func() {
+			input.Infrastructure.Tuning = &obs.InfrastructureInputTuningSpec{
+				Container: &obs.ContainerInputTuningSpec{
+					MaxMessageSize: utils.GetPtr(resource.MustParse("126Mi")),
+				},
+			}
+			Expect(ValidateInfrastructure(input)).To(HaveCondition(expConditionTypeRE, true, obs.ReasonValidationSuccess, `input.*is valid`))
+		})
+		It("should fail when it exceeds the maximum allowed limit", func() {
+			input.Infrastructure.Tuning = &obs.InfrastructureInputTuningSpec{
+				Container: &obs.ContainerInputTuningSpec{
+					MaxMessageSize: utils.GetPtr(resource.MustParse("127Mi")),
+				},
+			}
+			Expect(ValidateInfrastructure(input)).To(HaveCondition(expConditionTypeRE, false, obs.ReasonValidationFailure, `maxMessageSize must not exceed`))
+		})
+	})
 })

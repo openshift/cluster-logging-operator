@@ -4,7 +4,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
+	"github.com/openshift/cluster-logging-operator/internal/utils"
 	. "github.com/openshift/cluster-logging-operator/test/matchers"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 var _ = Describe("#ValidateApplication", func() {
@@ -114,6 +116,21 @@ var _ = Describe("#ValidateApplication", func() {
 				},
 			}
 			Expect(ValidateApplication(input)).To(HaveCondition(expConditionTypeRE, true, obs.ReasonValidationSuccess, `input.*is valid`))
+		})
+	})
+
+	Context("of tuning.maxMessageSize", func() {
+		It("should pass when within the maximum allowed limit", func() {
+			input.Application.Tuning = &obs.ContainerInputTuningSpec{
+				MaxMessageSize: utils.GetPtr(resource.MustParse("126Mi")),
+			}
+			Expect(ValidateApplication(input)).To(HaveCondition(expConditionTypeRE, true, obs.ReasonValidationSuccess, `input.*is valid`))
+		})
+		It("should fail when it exceeds the maximum allowed limit", func() {
+			input.Application.Tuning = &obs.ContainerInputTuningSpec{
+				MaxMessageSize: utils.GetPtr(resource.MustParse("127Mi")),
+			}
+			Expect(ValidateApplication(input)).To(HaveCondition(expConditionTypeRE, false, obs.ReasonValidationFailure, `maxMessageSize must not exceed`))
 		})
 	})
 })

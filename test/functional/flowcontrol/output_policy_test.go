@@ -2,9 +2,9 @@ package flowcontrol
 
 import (
 	"fmt"
-	"time"
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	obsruntime "github.com/openshift/cluster-logging-operator/test/runtime/observability"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"

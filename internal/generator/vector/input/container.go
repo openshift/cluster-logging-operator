@@ -67,9 +67,8 @@ func NewContainerSource(spec *adapters.Input, includes, excludes []string, logTy
 		kl.MaxReadBytes = 3145728
 		kl.GlobMinimumCooldownMillis = 1000
 		kl.AutoPartialMerge = true
-		// Apply 126MB default if maxMessageSize not specified
 		if maxMsgSize == 0 {
-			maxMsgSize = 132120576 // 126MB
+			maxMsgSize = constants.DefaultMaxMessageSize
 		}
 		kl.MaxMergedLineBytes = uint64(maxMsgSize)
 		// Always truncate oversized messages (never drop)

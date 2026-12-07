@@ -20,16 +20,22 @@ func ValidateInfrastructure(spec obs.InputSpec) []metav1.Condition {
 			internalobs.NewConditionFromPrefix(obs.ConditionTypeValidInputPrefix, spec.Name, false, obs.ReasonMissingSpec, fmt.Sprintf("%s has nil infrastructure spec", spec.Name)),
 		}
 	}
-	if len(spec.Infrastructure.Sources) > 0 && !set.New(spec.Infrastructure.Sources...).Has(obs.InfrastructureSourceContainer) && spec.Infrastructure.Tuning != nil &&
-		spec.Infrastructure.Tuning.Container != nil && spec.Infrastructure.Tuning.Container.MaxMessageSize != nil {
-		sources := make([]string, len(spec.Infrastructure.Sources))
-		for i, s := range spec.Infrastructure.Sources {
-			sources[i] = string(s)
+	hasContainerSource := len(spec.Infrastructure.Sources) == 0 || set.New(spec.Infrastructure.Sources...).Has(obs.InfrastructureSourceContainer)
+	var messages []string
+	if spec.Infrastructure.Tuning != nil && spec.Infrastructure.Tuning.Container != nil && spec.Infrastructure.Tuning.Container.MaxMessageSize != nil {
+		if !hasContainerSource {
+			sources := make([]string, len(spec.Infrastructure.Sources))
+			for i, s := range spec.Infrastructure.Sources {
+				sources[i] = string(s)
+			}
+			messages = append(messages, fmt.Sprintf("tuning section available only for \"container\" source type, but found %s", strings.Join(sources, ",")))
+		} else {
+			messages = append(messages, validateMaxMessageSize(spec.Infrastructure.Tuning.Container.MaxMessageSize)...)
 		}
-		strSources := strings.Join(sources, ",")
-
+	}
+	if len(messages) > 0 {
 		return []metav1.Condition{
-			internalobs.NewConditionFromPrefix(obs.ConditionTypeValidInputPrefix, spec.Name, false, obs.ReasonValidationFailure, fmt.Sprintf("%s tuning section available only for \"container\" source type, but found %s", spec.Name, strSources)),
+			internalobs.NewConditionFromPrefix(obs.ConditionTypeValidInputPrefix, spec.Name, false, obs.ReasonValidationFailure, strings.Join(messages, ",")),
 		}
 	}
 	return []metav1.Condition{

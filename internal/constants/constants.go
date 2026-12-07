@@ -90,6 +90,14 @@ const (
 
 	STDOUT = "stdout"
 	STDERR = "stderr"
+
+	// DefaultMaxMessageSize is the default max_merged_line_bytes, in bytes, applied to a
+	// container input's kubernetes_logs source when MaxMessageSize is not configured.
+	DefaultMaxMessageSize = 262144 // 256Ki
+
+	// MaxMessageSizeLimit is the largest MaxMessageSize, in bytes, that a container input
+	// tuning spec may configure. Values above this are rejected by validation.
+	MaxMessageSizeLimit = 132120576 // 126Mi
 )
 
 var ExtraNoProxyList = []string{}

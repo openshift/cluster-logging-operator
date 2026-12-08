@@ -54,6 +54,12 @@ splunk:
             homePath: $SPLUNK_DB/%s/db
             coldPath: $SPLUNK_DB/%s/colddb
             thawedPath: $SPLUNK_DB/%s/thaweddb
+    - key: props
+      value:
+        directory: /opt/splunk/etc/system/local/
+        content:
+          _json:
+            TRUNCATE: 0
 `, SplunkIndexName, SplunkIndexName, SplunkIndexName, SplunkIndexName,
 		string(obs.InputTypeApplication), string(obs.InputTypeApplication), string(obs.InputTypeApplication), string(obs.InputTypeApplication),
 		SplunkStaticDynamicIndex, SplunkStaticDynamicIndex, SplunkStaticDynamicIndex, SplunkStaticDynamicIndex,

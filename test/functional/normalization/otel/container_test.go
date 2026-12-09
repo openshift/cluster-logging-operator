@@ -189,23 +189,26 @@ var _ = Describe("[Functional][Normalization][OTLP] container logs conform to th
 
 			Expect(logRecord.Body.StringValue).To(Equal(message), "Expect the log body to carry the message")
 			Expect(logRecord.TimeUnixNano).To(Equal(timestampNano), "Expect the timestamp to be converted into unix nano")
-			Expect(logRecord.ObservedTimeUnixNano).To(MatchRegexp("[0-9]*"))
+			Expect(logRecord.ObservedTimeUnixNano).To(MatchRegexp("[0-9]+"),
+				"Expect the observed timestamp to be a unix nano value")
 
-			By("asserting severity evaluation (currently unsupported: fails until implemented)")
-			// the pipeline has no severity_parser operator, so the level=warn
-			// token is not evaluated: these assertions fail until level
-			// detection is added to the otelc pipeline
+			By("asserting severity evaluation")
+			// the pipeline extracts the logfmt-style level token from the
+			// message and parses it into the record's severity (LOG-10762);
+			// the vector detection attempts beyond the logfmt tokens (klog
+			// headers, grok-style templates, structured patterns,
+			// first-keyword matching) remain documented gaps
 			Expect(logRecord.SeverityText).To(Equal("warn"),
-				"Expected the severity text to carry the level parsed from the message (currently unsupported)")
+				"Expected the severity text to carry the level parsed from the message")
 			// SeverityNumber is the OTel severity enum: the WARN band is 13-16
 			Expect(logRecord.SeverityNumber).To(BeNumerically(">=", 13),
-				"Expected the severity number to be in the WARN band (currently unsupported)")
+				"Expected the severity number to be in the WARN band")
 			Expect(logRecord.SeverityNumber).To(BeNumerically("<=", 16),
-				"Expected the severity number to be in the WARN band (currently unsupported)")
+				"Expected the severity number to be in the WARN band")
 
 			// the deprecated level attribute mirrors SeverityText
 			Expect(logRecord.Attribute(otlp.Level).String()).To(Equal("warn"),
-				"Expected the deprecated level attribute to mirror the severity text (currently unsupported)")
+				"Expected the deprecated level attribute to mirror the severity text")
 			Expect(logRecord.Attribute(otlp.LogIOStream).String()).To(Equal("stdout"),
 				"Expect the log record to carry the data model log.iostream attribute")
 

@@ -31,12 +31,12 @@ const (
 
 // TlsClientConfig contains TLS client configuration
 type TlsClientConfig struct {
-	Insecure           bool   `yaml:"insecure,omitempty"`             // Disable TLS verification
+	Insecure           bool   `yaml:"insecure,omitempty"`             // Disable TLS: connect in plaintext, without transport security
 	CAFile             string `yaml:"ca_file,omitempty"`              // Path to CA certificate file
 	CertFile           string `yaml:"cert_file,omitempty"`            // Path to client certificate file
 	KeyFile            string `yaml:"key_file,omitempty"`             // Path to client key file
 	ServerNameOverride string `yaml:"server_name_override,omitempty"` // Override server name for TLS verification
-	InsecureSkipVerify bool   `yaml:"insecure_skip_verify,omitempty"` // Skip TLS verification (deprecated, use Insecure)
+	InsecureSkipVerify bool   `yaml:"insecure_skip_verify,omitempty"` // Keep TLS but skip certificate verification
 	MinVersion         string `yaml:"min_version,omitempty"`          // Minimum TLS version (e.g., "1.2")
 	MaxVersion         string `yaml:"max_version,omitempty"`          // Maximum TLS version (e.g., "1.3")
 }

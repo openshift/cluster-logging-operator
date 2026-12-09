@@ -5,8 +5,27 @@ import (
 	. "github.com/onsi/gomega"
 	api "github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/receivers"
+	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/types"
 	"gopkg.in/yaml.v3"
 )
+
+var _ = Describe("Receivers unmarshaling", func() {
+
+	It("decodes receivers with their identity", func() {
+		var decoded api.Receivers
+		Expect(yaml.Unmarshal([]byte(`
+file_log/one:
+  include: [/var/log/pods]
+file_log/two:
+  include: [/var/log/other]
+`), &decoded)).To(Succeed())
+
+		Expect(decoded).To(HaveLen(2))
+		Expect(decoded["file_log/one"].ID()).To(Equal("file_log/one"))
+		Expect(decoded["file_log/one"].ReceiverType()).To(Equal(types.ReceiverTypeFileLog))
+		Expect(decoded["file_log/two"].ID()).To(Equal("file_log/two"))
+	})
+})
 
 var _ = Describe("Receivers", func() {
 	Context("FileLog Receiver", func() {

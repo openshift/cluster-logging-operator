@@ -70,6 +70,11 @@ type OtlpHttp struct {
 	// It is not serialized to YAML
 	id string
 
+	// LogsEndpoint is the full URL the exporter sends log records to, used
+	// as-is: no request path is appended, so a custom path is honored.
+	// If omitted, the Endpoint has "/v1/logs" appended
+	LogsEndpoint string `yaml:"logs_endpoint,omitempty"`
+
 	// Endpoint is the target URL for the OTLP HTTP exporter
 	// For Loki v3+, use: http://loki:3100/otlp
 	Endpoint string `yaml:"endpoint"`

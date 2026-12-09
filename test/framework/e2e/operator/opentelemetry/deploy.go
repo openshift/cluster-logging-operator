@@ -30,8 +30,10 @@ const (
 	retryInterval = 1 * time.Second
 	timeout       = 5 * time.Minute
 
-	operatorGroupURI = "apis/operators.coreos.com/v1/namespaces/%s/operatorgroups/%s"
-	subscriptionURI  = "apis/operators.coreos.com/v1alpha1/namespaces/%s/subscriptions/%s"
+	// the collection endpoints: the objects are created by POST, their
+	// names carried by the request bodies
+	operatorGroupURI = "apis/operators.coreos.com/v1/namespaces/%s/operatorgroups"
+	subscriptionURI  = "apis/operators.coreos.com/v1alpha1/namespaces/%s/subscriptions"
 
 	operatorGroupYaml = `
 apiVersion: operators.coreos.com/v1
@@ -89,33 +91,48 @@ func Deploy(f *framework.E2ETestFramework) error {
 	// that helper substitutes the GENERATOR_NS environment variable, which
 	// would install the operator outside the fixed namespace the protected
 	// service account admission policy admits and the deployment wait
-	// expects
-	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: Namespace}}
-	if err := f.Test.Recreate(namespace); err != nil {
-		return err
+	// expects. An existing namespace is never recreated: it may carry an
+	// in-flight installation (a subscription whose deployment has not
+	// appeared yet), and only a namespace this run created is deleted by
+	// the cleanup
+	if _, err := f.KubeClient.CoreV1().Namespaces().Create(context.TODO(),
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: Namespace}},
+		metav1.CreateOptions{}); err != nil {
+		if !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		clolog.V(1).Info("opentelemetry operator namespace already exists", "namespace", Namespace)
+	} else {
+		f.AddCleanup(func() error {
+			return f.KubeClient.CoreV1().Namespaces().Delete(context.TODO(), Namespace, metav1.DeleteOptions{})
+		})
 	}
-	f.AddCleanup(func() error {
-		return f.KubeClient.CoreV1().Namespaces().Delete(context.TODO(), Namespace, metav1.DeleteOptions{})
-	})
 
-	// Create operator group
-	ogUri := fmt.Sprintf(operatorGroupURI, Namespace, "opentelemetry-operator-group")
+	// Create operator group: an existing one from a prior or in-flight
+	// installation is left as is
+	ogUri := fmt.Sprintf(operatorGroupURI, Namespace)
 	if err = f.Client().RESTClient().Post().
 		RequestURI(ogUri).
 		SetHeader("Content-Type", "application/yaml").
 		Body([]byte(operatorGroupYaml)).
-		Do(context.TODO()).Error(); err != nil {
+		Do(context.TODO()).Error(); err != nil && !apierrors.IsAlreadyExists(err) {
 		return err
 	}
 
-	// Create subscription
-	subUri := fmt.Sprintf(subscriptionURI, Namespace, packageName)
+	// Create the subscription: an existing one means an installation is
+	// already in progress even though its deployment has not appeared yet,
+	// so wait for that installation instead of wiping it
+	subUri := fmt.Sprintf(subscriptionURI, Namespace)
 	if err = f.Client().RESTClient().Post().
 		RequestURI(subUri).
 		SetHeader("Content-Type", "application/yaml").
 		Body([]byte(subscriptionYaml)).
 		Do(context.TODO()).Error(); err != nil {
-		return err
+		if !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		clolog.V(1).Info("opentelemetry operator subscription already exists; waiting for its deployment",
+			"namespace", Namespace, "subscription", packageName)
 	}
 
 	return f.WaitForDeployment(Namespace, controllerManagerDeployment, retryInterval, timeout)

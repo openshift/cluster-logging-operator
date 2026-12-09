@@ -85,6 +85,10 @@ full vector feature matrix). The status column uses:
 
 === Log sources
 
+Inputs of types the otelc implementation does not support, such as the audit
+and receiver inputs, are not rejected at validation: they produce no receiver
+and the generated configuration silently omits their streams.
+
 .Log source support
 [options="header"]
 |======
@@ -140,6 +144,11 @@ type, and no collector configuration is generated.
 
 === Normalizations and transformations
 
+A forwarder selecting the otel collector is not rejected when it references
+a filter of a type the generator cannot map, such as drop or prune: unlike
+unsupported output types, which fail validation, the reference is silently
+skipped and the generated configuration carries no processor for it.
+
 .Normalization and transformation support
 [options="header"]
 |======
@@ -164,6 +173,7 @@ type, and no collector configuration is generated.
 |Collector as deployment|Supported|Where the forwarder spec requires it
 |Collector service account and RBAC|Supported|The forwarder's service account, SCC and RBAC apply unchanged
 |Protected collector service accounts|Supported|The ValidatingAdmissionPolicy permits the OpenTelemetry operator to create workloads for custom resources deployed by an authorized forwarder
+|Unauthorized forwarder cleanup|Not supported|When a forwarder loses authorization, the controller removes its directly deployed collector workload but not the owned OpenTelemetryCollector custom resource: the OpenTelemetry operator keeps the otelc collector running until the forwarder itself is deleted
 |Checkpointing|Not supported|File offsets are in-memory only; on restart, files are read from the end and records written while the collector was down are lost (vector persists checkpoints and resumes from the last read position). The `file_storage` extension is not configured
 |Durable output buffering|Not supported|Exporter queues are in-memory only; there is no disk buffer equivalent to vector's `AtLeastOnce` delivery mode. The `file_storage` extension is not configured
 |Delivery tuning|Partial|Retry duration tuning (min/maxRetryDuration) is honored; compression is honored. Delivery modes are not durable: AtLeastOnce enables the in-memory sending queue and retries, but durable delivery requires the file_storage extension (a gap). maxWrite has no exporter equivalent (a gap)

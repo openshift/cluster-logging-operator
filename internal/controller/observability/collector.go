@@ -131,8 +131,13 @@ func ReconcileCollector(context internalcontext.ForwarderContext, pollInterval, 
 		// Gracefully fail when the OpenTelemetryCollector custom resource
 		// definition is not served (the OpenTelemetry operator is not
 		// installed): record it on the forwarder's status and return early
-		// without attempting to deploy anything
+		// without attempting to deploy anything. Other request failures are
+		// not a missing operator: propagate them without changing the
+		// forwarder's validity
 		if err := otelc.CRDAvailable(context.Client); err != nil {
+			if !errors.Is(err, otelc.ErrCRDNotServed) {
+				return err
+			}
 			message := "the OpenTelemetry collector requires the OpenTelemetry operator, which does not appear to be installed: " + err.Error()
 			internalobs.SetCondition(&context.Forwarder.Status.Conditions, internalobs.NewCondition(
 				obs.ConditionTypeValid, metav1.ConditionFalse, obs.ReasonOpenTelemetryOperatorMissing, message))

@@ -9,6 +9,26 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+var _ = Describe("Exporters unmarshaling", func() {
+
+	It("decodes exporters with their identity", func() {
+		var decoded api.Exporters
+		Expect(yaml.Unmarshal([]byte(`
+otlp_http/one:
+  endpoint: https://one:4318
+otlp_http/two:
+  endpoint: https://two:4318
+`), &decoded)).To(Succeed())
+
+		merged := api.Exporters{}
+		merged.Merge(decoded)
+		merged.Merge(decoded)
+		Expect(merged).To(HaveLen(2), "distinct identities must not collapse under an empty key")
+		Expect(merged["otlp_http/one"].ID()).To(Equal("otlp_http/one"))
+		Expect(merged["otlp_http/one"].ExporterType()).To(Equal(types.ExporterTypeOtlpHttp))
+	})
+})
+
 var _ = Describe("Exporters", func() {
 	Context("OtlpHttp Exporter", func() {
 		It("should marshal to YAML correctly", func() {

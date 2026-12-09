@@ -12,8 +12,10 @@ import (
 	otelruntime "github.com/openshift/cluster-logging-operator/internal/runtime/opentelemetry"
 	"github.com/openshift/cluster-logging-operator/internal/utils"
 	"github.com/openshift/cluster-logging-operator/internal/utils/yaml"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 // PodSpecFactory is the subset of the collector factory
@@ -25,6 +27,11 @@ type PodSpecFactory interface {
 	// NewPodSpec returns the collector pod spec the fields of the
 	// OpenTelemetryCollector custom resource are derived from
 	NewPodSpec(trustedCABundle *corev1.ConfigMap, spec obs.ClusterLogForwarderSpec, clusterID string, tlsProfileSpec configv1.TLSProfileSpec, namespace string) *corev1.PodSpec
+
+	// MaxUnavailable returns the resolved maxUnavailable rollout setting:
+	// spec.collector.maxUnavailable, the annotation fallback, or the
+	// documented default
+	MaxUnavailable() intstr.IntOrString
 }
 
 // NewOpenTelemetryCollector returns the OpenTelemetryCollector custom
@@ -37,7 +44,9 @@ type PodSpecFactory interface {
 // workload this operator would deploy itself. The image is deliberately not
 // set: the OpenTelemetry operator deploys the image it is configured with.
 // The collector configuration is carried as the structured spec.config the
-// operator distributes to the workload
+// operator distributes to the workload. In daemonset mode the resolved
+// maxUnavailable rollout setting is carried into the daemonset update
+// strategy, like the daemonsets this operator deploys itself
 func NewOpenTelemetryCollector(f PodSpecFactory, forwarder obs.ClusterLogForwarder, name, config, clusterID string, trustedCABundle *corev1.ConfigMap, tlsProfileSpec configv1.TLSProfileSpec, ownerRef metav1.OwnerReference) (*otelv1beta1.OpenTelemetryCollector, error) {
 
 	mode := otelv1beta1.ModeDaemonSet
@@ -58,6 +67,17 @@ func NewOpenTelemetryCollector(f PodSpecFactory, forwarder obs.ClusterLogForward
 		runtime.SetCommonLabels(otelcol, constants.ComponentNameOtelc, forwarder.Name, constants.CollectorName)
 		utils.AddOwnerRefToObject(otelcol, ownerRef)
 		otelcol.Spec = collectorSpec(mode, collectorConfig, podSpec)
+		if mode == otelv1beta1.ModeDaemonSet {
+			// the resolved maxUnavailable rollout setting, not expressible
+			// in a pod spec, maps to the otel operator's daemonset update
+			// strategy
+			maxUnavailable := f.MaxUnavailable()
+			otelcol.Spec.DaemonSetUpdateStrategy = appsv1.DaemonSetUpdateStrategy{
+				RollingUpdate: &appsv1.RollingUpdateDaemonSet{
+					MaxUnavailable: &maxUnavailable,
+				},
+			}
+		}
 	}), nil
 }
 

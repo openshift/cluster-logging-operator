@@ -12,6 +12,7 @@ receivers:
             - /var/log/pods/openshift-logging_elasticsearch-*/*/*
             - /var/log/pods/openshift-logging_kibana-*/*/*
             - /var/log/pods/openshift-logging_logfilesmetricexporter-*/*/*
+            - /var/log/pods/*_collector-*/*/*
         start_at: end
         compression: auto
         max_log_size: 3145728
@@ -88,19 +89,26 @@ receivers:
               value: ${env:OPENSHIFT_CLUSTER_ID}
             - type: add
               id: add_log_source
-              output: add_log_type
+              output: add_log_type_infra
               field: resource["openshift.log.source"]
               value: container
             - type: add
-              id: add_log_type
-              output: add_log_type_compat
+              id: add_log_type_infra
+              output: add_log_type_app
               field: resource["openshift.log.type"]
+              if: match(resource["k8s.namespace.name"], "^default$|^openshift(-.+)?$|^kube(-.+)?$")
               value: infrastructure
             - type: add
-              id: add_log_type_compat
+              id: add_log_type_app
+              output: copy_log_type_compat
+              field: resource["openshift.log.type"]
+              if: resource["openshift.log.type"] == nil
+              value: application
+            - type: copy
+              id: copy_log_type_compat
               output: add_log_source_compat
-              field: resource["log_type"]
-              value: infrastructure
+              from: resource["openshift.log.type"]
+              to: resource["log_type"]
             - type: add
               id: add_log_source_compat
               output: add_cluster_id_compat
@@ -118,6 +126,7 @@ receivers:
             - /var/log/pods/default_*/*/*
             - /var/log/pods/kube*_*/*/*
             - /var/log/pods/openshift*_*/*/*
+            - /var/log/pods/*_collector-*/*/*
         start_at: end
         compression: auto
         max_log_size: 3145728
@@ -194,19 +203,26 @@ receivers:
               value: ${env:OPENSHIFT_CLUSTER_ID}
             - type: add
               id: add_log_source
-              output: add_log_type
+              output: add_log_type_infra
               field: resource["openshift.log.source"]
               value: container
             - type: add
-              id: add_log_type
-              output: add_log_type_compat
+              id: add_log_type_infra
+              output: add_log_type_app
               field: resource["openshift.log.type"]
-              value: application
+              if: match(resource["k8s.namespace.name"], "^default$|^openshift(-.+)?$|^kube(-.+)?$")
+              value: infrastructure
             - type: add
-              id: add_log_type_compat
-              output: add_log_source_compat
-              field: resource["log_type"]
+              id: add_log_type_app
+              output: copy_log_type_compat
+              field: resource["openshift.log.type"]
+              if: resource["openshift.log.type"] == nil
               value: application
+            - type: copy
+              id: copy_log_type_compat
+              output: add_log_source_compat
+              from: resource["openshift.log.type"]
+              to: resource["log_type"]
             - type: add
               id: add_log_source_compat
               output: add_cluster_id_compat
@@ -249,17 +265,17 @@ exporters:
         endpoint: https://logging-loki-gateway-http.openshift-logging.svc:8080/api/logs/v1/application/otlp
         tls:
             ca_file: /var/conf/configmap-openshift-service-ca-crt/ca-bundle.crt
-            min_version: VersionTLS12
+            min_version: "1.2"
     otlp_http/output_default_lokistack_audit:
         endpoint: https://logging-loki-gateway-http.openshift-logging.svc:8080/api/logs/v1/audit/otlp
         tls:
             ca_file: /var/conf/configmap-openshift-service-ca-crt/ca-bundle.crt
-            min_version: VersionTLS12
+            min_version: "1.2"
     otlp_http/output_default_lokistack_infrastructure:
         endpoint: https://logging-loki-gateway-http.openshift-logging.svc:8080/api/logs/v1/infrastructure/otlp
         tls:
             ca_file: /var/conf/configmap-openshift-service-ca-crt/ca-bundle.crt
-            min_version: VersionTLS12
+            min_version: "1.2"
 connectors:
     routing/pipeline:
         error_mode: ignore
@@ -267,15 +283,15 @@ connectors:
             - context: log
               condition: resource.attributes["openshift.log.type"] == "application"
               pipelines:
-                - logs/pipeline_application
+                - logs/pipeline-application
             - context: log
               condition: resource.attributes["openshift.log.type"] == "audit"
               pipelines:
-                - logs/pipeline_audit
+                - logs/pipeline-audit
             - context: log
               condition: resource.attributes["openshift.log.type"] == "infrastructure"
               pipelines:
-                - logs/pipeline_infrastructure
+                - logs/pipeline-infrastructure
 service:
     pipelines:
         logs/pipeline:
@@ -287,17 +303,17 @@ service:
                 - resource/my_labels
             exporters:
                 - routing/pipeline
-        logs/pipeline_application:
+        logs/pipeline-application:
             receivers:
                 - routing/pipeline
             exporters:
                 - otlp_http/output_default_lokistack_application
-        logs/pipeline_audit:
+        logs/pipeline-audit:
             receivers:
                 - routing/pipeline
             exporters:
                 - otlp_http/output_default_lokistack_audit
-        logs/pipeline_infrastructure:
+        logs/pipeline-infrastructure:
             receivers:
                 - routing/pipeline
             exporters:

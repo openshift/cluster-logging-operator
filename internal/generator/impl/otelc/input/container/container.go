@@ -157,7 +157,6 @@ func New(spec obs.InputSpec) (receiver *receivers.FileLog, inputProcessors api.P
 		operators.EnvRef(collectorcommon.OtelcEnvVarClusterUID),
 		operators.EnvRef(collectorcommon.OtelcEnvVarNodeName),
 		obs.InfrastructureSourceContainer.String(),
-		spec.Type.String(),
 	)
 
 	// TODO: Apply label selector filtering if needed

@@ -14,11 +14,10 @@ var _ = Describe("Container Input Operators", func() {
 			ops := container.NewOperators(
 				"cluster-123",
 				"",
-				"container",
-				"application")
+				"container")
 
 			// Verify we have all expected operators
-			Expect(ops).To(HaveLen(16))
+			Expect(ops).To(HaveLen(17))
 
 			// Verify operator IDs in order
 			expectedIDs := []string{
@@ -34,8 +33,9 @@ var _ = Describe("Container Input Operators", func() {
 				"add_node_name",
 				"add_cluster_uid",
 				"add_log_source",
-				"add_log_type",
-				"add_log_type_compat",
+				"add_log_type_infra",
+				"add_log_type_app",
+				"copy_log_type_compat",
 				"add_log_source_compat",
 				"add_cluster_id_compat",
 			}
@@ -48,8 +48,7 @@ var _ = Describe("Container Input Operators", func() {
 		It("should marshal to YAML correctly", func() {
 			ops := container.NewOperators("cluster-123",
 				"",
-				"container",
-				"application")
+				"container")
 
 			data, err := utilsyaml.Marshal(ops)
 			Expect(err).To(BeNil())
@@ -75,8 +74,7 @@ var _ = Describe("Container Input Operators", func() {
 		It("should configure the severity evaluation chain", func() {
 			ops := container.NewOperators("cluster-123",
 				"",
-				"container",
-				"application")
+				"container")
 
 			byID := map[string]operators.Operator{}
 			for _, op := range ops {
@@ -110,11 +108,40 @@ var _ = Describe("Container Input Operators", func() {
 			Expect(mapping).To(HaveKey("info"))
 		})
 
+		It("should derive the log type from the record namespace", func() {
+			ops := container.NewOperators("cluster-123",
+				"",
+				"container")
+
+			byID := map[string]operators.Operator{}
+			for _, op := range ops {
+				byID[op.ID] = op
+			}
+
+			// the infrastructure branch labels records of infrastructure
+			// namespaces, mirroring the vector implementation
+			infra := byID["add_log_type_infra"]
+			Expect(infra.Type).To(Equal(operators.OperatorTypeAdd))
+			Expect(infra.Config).To(HaveKeyWithValue("value", "infrastructure"))
+			Expect(infra.Config).To(HaveKeyWithValue("if",
+				`match(resource["k8s.namespace.name"], "^default$|^openshift(-.+)?$|^kube(-.+)?$")`))
+
+			// the application branch is the fallback for ordinary namespaces
+			app := byID["add_log_type_app"]
+			Expect(app.Config).To(HaveKeyWithValue("value", "application"))
+			Expect(app.Config).To(HaveKeyWithValue("if", `resource["openshift.log.type"] == nil`))
+
+			// the deprecated log_type mirrors the derived value
+			compat := byID["copy_log_type_compat"]
+			Expect(compat.Type).To(Equal(operators.OperatorTypeCopy))
+			Expect(compat.Config).To(HaveKeyWithValue("from", `resource["openshift.log.type"]`))
+			Expect(compat.Config).To(HaveKeyWithValue("to", `resource["log_type"]`))
+		})
+
 		It("should configure the container parser for CRI-O with file path metadata", func() {
 			ops := container.NewOperators("cluster-123",
 				"",
-				"container",
-				"application")
+				"container")
 
 			// First operator should be the container parser
 			Expect(ops[0].Type).To(Equal(operators.OperatorTypeContainer))

@@ -1,6 +1,9 @@
 package container
 
 import (
+	"fmt"
+
+	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	"github.com/openshift/cluster-logging-operator/internal/generator/helpers"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/receivers/operators"
 )
@@ -17,8 +20,9 @@ var (
 	idAddNodeName             = helpers.MakeID("add", "node", "name")
 	idAddClusterUID           = helpers.MakeID("add", "cluster", "uid")
 	idAddLogSource            = helpers.MakeID("add", "log", "source")
-	idAddLogType              = helpers.MakeID("add", "log", "type")
-	idAddLogTypeCompat        = helpers.MakeID("add", "log", "type", "compat")
+	idAddLogTypeInfra         = helpers.MakeID("add", "log", "type", "infra")
+	idAddLogTypeApp           = helpers.MakeID("add", "log", "type", "app")
+	idCopyLogTypeCompat       = helpers.MakeID("copy", "log", "type", "compat")
 	idAddLogSourceCompat      = helpers.MakeID("add", "log", "source", "compat")
 	idAddClusterIDCompat      = helpers.MakeID("add", "cluster", "id", "compat")
 	idExtractLevelQuoted      = helpers.MakeID("extract", "level", "quoted")
@@ -33,6 +37,11 @@ var (
 // because stanza's RE2 regexes cannot backreference the opening quote to
 // require the closing one, and the unquoted form needs a word boundary so
 // prefixes like "debugger" are declined
+// infraNamespaceExpr matches the infrastructure namespaces, mirroring the
+// vector implementation, which derives every container record's log type
+// from its namespace rather than from the input that collected it
+const infraNamespaceExpr = `match(resource["k8s.namespace.name"], "^default$|^openshift(-.+)?$|^kube(-.+)?$")`
+
 const (
 	levelTokenQuoted   = `(?i)\b(?:level|severity|lvl)="(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)"`
 	levelTokenUnquoted = `(?i)\b(?:level|severity|lvl)=(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)\b`
@@ -45,9 +54,10 @@ const (
 // The container parser does the heavy lifting: it parses the CRI-O line format
 // (timestamp, stream, logtag, body), recombines partial (P/F tag) lines, sets
 // log.iostream, and derives the k8s.* resource attributes from the log file
-// path. The remaining operators add the node and cluster identity, the
-// log source and type, and the deprecated ViaQ compatibility attributes.
-func NewOperators(clusterUID, nodeName, logSource, logType string) []operators.Operator {
+// path. The remaining operators add the node and cluster identity, the log
+// source, the namespace-derived log type, and the deprecated ViaQ
+// compatibility attributes.
+func NewOperators(clusterUID, nodeName, logSource string) []operators.Operator {
 	return []operators.Operator{
 		// Parse the CRI-O line format and derive the k8s.* resource
 		// attributes (namespace, pod name and uid, container name and
@@ -179,19 +189,36 @@ func NewOperators(clusterUID, nodeName, logSource, logType string) []operators.O
 		{
 			Type:   operators.OperatorTypeAdd,
 			ID:     idAddLogSource,
-			Output: idAddLogType,
+			Output: idAddLogTypeInfra,
 			Config: map[string]interface{}{
 				operators.ConfigKeyField: operators.ResourceAttribute(operators.AttrOpenshiftLogSource),
 				operators.ConfigKeyValue: logSource,
 			},
 		},
+		// The log type is derived from each record's namespace, like the
+		// vector implementation: an infrastructure namespace labels the
+		// record infrastructure, an ordinary namespace application,
+		// regardless of the input that collected it. The routing connector
+		// uses the derived type to send the record to its tenant
 		{
 			Type:   operators.OperatorTypeAdd,
-			ID:     idAddLogType,
-			Output: idAddLogTypeCompat,
+			ID:     idAddLogTypeInfra,
+			Output: idAddLogTypeApp,
 			Config: map[string]interface{}{
 				operators.ConfigKeyField: operators.ResourceAttribute(operators.AttrOpenshiftLogType),
-				operators.ConfigKeyValue: logType,
+				operators.ConfigKeyValue: string(obs.InputTypeInfrastructure),
+				operators.ConfigKeyIf:    infraNamespaceExpr,
+			},
+		},
+		{
+			Type:   operators.OperatorTypeAdd,
+			ID:     idAddLogTypeApp,
+			Output: idCopyLogTypeCompat,
+			Config: map[string]interface{}{
+				operators.ConfigKeyField: operators.ResourceAttribute(operators.AttrOpenshiftLogType),
+				operators.ConfigKeyValue: string(obs.InputTypeApplication),
+				// only when the infrastructure branch above declined
+				operators.ConfigKeyIf: fmt.Sprintf(`%s == nil`, operators.ResourceAttribute(operators.AttrOpenshiftLogType)),
 			},
 		},
 		// Deprecated ViaQ compatibility attributes, mirroring their
@@ -199,12 +226,12 @@ func NewOperators(clusterUID, nodeName, logSource, logType string) []operators.O
 		// lokistack queries) still rely on these names; emit them until they
 		// are deliberately dropped
 		{
-			Type:   operators.OperatorTypeAdd,
-			ID:     idAddLogTypeCompat,
+			Type:   operators.OperatorTypeCopy,
+			ID:     idCopyLogTypeCompat,
 			Output: idAddLogSourceCompat,
 			Config: map[string]interface{}{
-				operators.ConfigKeyField: operators.ResourceAttribute(operators.AttrLogType),
-				operators.ConfigKeyValue: logType,
+				operators.ConfigKeyFrom: operators.ResourceAttribute(operators.AttrOpenshiftLogType),
+				operators.ConfigKeyTo:   operators.ResourceAttribute(operators.AttrLogType),
 			},
 		},
 		{

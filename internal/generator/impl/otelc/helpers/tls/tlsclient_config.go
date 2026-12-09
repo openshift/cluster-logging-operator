@@ -42,11 +42,35 @@ func NewTlsClientConfig(spec *obs.OutputTLSSpec, op utils.Options) *types.TlsCli
 	return config
 }
 
-// SetTLSProfile updates the tls and cipher specs from the options given
+// collectorTLSVersions maps the TLS version names of the internal helpers
+// (the OpenShift API's TLSVersion constants) to the values the collector's
+// configtls accepts for min_version. An unrecognized value passes through
+// unchanged: the collector rejects it at startup with the offending value
+// in the message
+var collectorTLSVersions = map[string]string{
+	"VersionTLS10": "1.0",
+	"VersionTLS11": "1.1",
+	"VersionTLS12": "1.2",
+	"VersionTLS13": "1.3",
+}
+
+// collectorTLSVersion converts a TLS version name to the value the
+// collector's configtls accepts for min_version, passing an unrecognized
+// value through unchanged: the collector rejects it at startup with the
+// offending value in the message
+func collectorTLSVersion(version string) string {
+	if mapped, found := collectorTLSVersions[version]; found {
+		return mapped
+	}
+	return version
+}
+
+// SetTLSProfile updates the tls and cipher specs from the options given,
+// converting the minimum version to the collector-supported form
 // TODO: Remove internal/generator/vector/output/common/tls
 func SetTLSProfile(t *types.TlsClientConfig, op utils.Options) *types.TlsClientConfig {
 	if version, found := op[framework.MinTLSVersion]; found {
-		t.MinVersion = version.(string)
+		t.MinVersion = collectorTLSVersion(version.(string))
 	}
 	//if ciphers, found := op[framework.Ciphers]; found {
 	//	t.CipherSuites = ciphers.(string)

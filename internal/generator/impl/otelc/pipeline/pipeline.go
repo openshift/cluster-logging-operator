@@ -56,14 +56,15 @@ func New(clfspec obs.ClusterLogForwarderSpec, inputsToReceivers map[string]api.R
 		}
 		sort.Strings(receiverIDs)
 
-		// the processors of the filters this pipeline references
+		// the processors of the filters this pipeline references, in the
+		// order of the filterRefs: processors apply in their pipeline list
+		// order, so the declared filter application order is preserved
 		filterIDs := []string{}
 		for _, ref := range p.FilterRefs {
 			if proc, found := filters[ref]; found {
 				filterIDs = append(filterIDs, proc.ID())
 			}
 		}
-		sort.Strings(filterIDs)
 
 		tenantExporters := map[string][]string{}
 		otherExporters := []string{}
@@ -95,8 +96,13 @@ func New(clfspec obs.ClusterLogForwarderSpec, inputsToReceivers map[string]api.R
 			routing.ErrorMode = types.ErrorModeIgnore
 			for _, tenant := range tenants {
 				// the tenant pipeline is egress only: it receives from the
-				// routing connector and exports to the tenant's exporters
-				tenantPipeline := api.NewLogsPipeline(helpers.MakeID(p.Name, tenant))
+				// routing connector and exports to the tenant's exporters.
+				// Its ID joins the sanitized forwarder pipeline name and the
+				// tenant with a dash: a sanitized name never contains one
+				// (MakeID rewrites them to underscores), so a tenant pipeline
+				// ID can never collide with a forwarder pipeline's own ID,
+				// however the forwarder pipelines are named
+				tenantPipeline := api.NewLogsPipeline(fmt.Sprintf("%s-%s", helpers.MakeID(p.Name), tenant))
 				tenantPipeline.Receivers = append(tenantPipeline.Receivers, routing.ID())
 				ids := tenantExporters[tenant]
 				sort.Strings(ids)

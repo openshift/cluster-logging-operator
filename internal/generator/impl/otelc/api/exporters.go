@@ -33,14 +33,19 @@ func (exporterMap *Exporters) UnmarshalYAML(value *yaml.Node) error {
 }
 
 // decodeExporter decodes a YAML node into a specific exporter type
+// decodeExporter decodes a YAML node into a specific exporter type. The
+// exporter is constructed with its identity first, so the decoded
+// exporter's ID() and ExporterType() stay valid and a Merge does not
+// collapse it under an empty key
 func decodeExporter(exporterType, exporterID string, node *yaml.Node) (types.Exporter, error) {
+	_, name := types.ParseComponentID(exporterID)
 	switch types.ExporterType(exporterType) {
 	case types.ExporterTypeOtlpHttp:
-		var e exporters.OtlpHttp
-		if err := node.Decode(&e); err != nil {
+		e := exporters.NewOtlpHttp(name, "")
+		if err := node.Decode(e); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal otlphttp exporter %s: %w", exporterID, err)
 		}
-		return &e, nil
+		return e, nil
 	default:
 		return nil, fmt.Errorf("unknown exporter type %s for exporter %s", exporterType, exporterID)
 	}

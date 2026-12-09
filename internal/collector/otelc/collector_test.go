@@ -110,6 +110,12 @@ var _ = Describe("NewOpenTelemetryCollector", func() {
 		Expect(otelcol.Name).To(Equal("collector-test"))
 		Expect(otelcol.Spec.Mode).To(Equal(otelv1beta1.ModeDaemonSet))
 
+		// the resolved maxUnavailable rollout setting (the default here)
+		// carries into the otel operator's daemonset update strategy
+		Expect(otelcol.Spec.DaemonSetUpdateStrategy.RollingUpdate).ToNot(BeNil())
+		Expect(otelcol.Spec.DaemonSetUpdateStrategy.RollingUpdate.MaxUnavailable).ToNot(BeNil())
+		Expect(otelcol.Spec.DaemonSetUpdateStrategy.RollingUpdate.MaxUnavailable.String()).To(Equal("100%"))
+
 		fields := otelcol.Spec.OpenTelemetryCommonFields
 		Expect(fields.ServiceAccount).To(Equal("logcollector"))
 		Expect(fields.PriorityClassName).To(Equal("system-node-critical"))
@@ -206,6 +212,8 @@ var _ = Describe("NewOpenTelemetryCollector", func() {
 		otelcol, err := newOpenTelemetryCollector(f, forwarder)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(otelcol.Spec.Mode).To(Equal(otelv1beta1.ModeDeployment))
+		// the daemonset update strategy does not apply to a deployment
+		Expect(otelcol.Spec.DaemonSetUpdateStrategy.RollingUpdate).To(BeNil())
 	})
 })
 

@@ -35,6 +35,12 @@ func ServiceAccountBasePath(name string) string {
 // volume directory, so an empty path segment resolves to just that directory
 const OtelConfigMapMountPath = "."
 
+// OtelConfigMapVolumePath is the in-pod directory a configmap mounts at
+// through the OpenTelemetry operator's spec.configmaps convention
+func OtelConfigMapVolumePath(name string) string {
+	return filepath.Join("/var/conf", OtelConfigMapVolumeName(name))
+}
+
 // OtelConfigMapPath is the in-pod path of a configmap entry mounted through
 // the OpenTelemetry operator's spec.configmaps. The volume directory name
 // replicates the operator's naming.ConfigMapExtra (see
@@ -42,7 +48,7 @@ const OtelConfigMapMountPath = "."
 // otelc config generation (which references these paths) and the
 // OpenTelemetryCollector CR creation (which mounts the configmaps there)
 func OtelConfigMapPath(name string, file string) string {
-	return filepath.Join("/var/conf", OtelConfigMapVolumeName(name), file)
+	return filepath.Join(OtelConfigMapVolumePath(name), file)
 }
 
 // OtelConfigMapVolumeName replicates the OpenTelemetry operator's

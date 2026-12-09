@@ -32,15 +32,19 @@ func (connectorMap *Connectors) UnmarshalYAML(value *yaml.Node) error {
 	})
 }
 
-// decodeConnector decodes a YAML node into a specific connector type
+// decodeConnector decodes a YAML node into a specific connector type. The
+// connector is constructed with its identity first, so the decoded
+// connector's ID() and ConnectorType() stay valid and a Merge does not
+// collapse it under an empty key
 func decodeConnector(connectorType, connectorID string, node *yaml.Node) (types.Connector, error) {
+	_, name := types.ParseComponentID(connectorID)
 	switch types.ConnectorType(connectorType) {
 	case types.ConnectorTypeRouting:
-		var c connectors.Routing
-		if err := node.Decode(&c); err != nil {
+		c := connectors.NewRouting(name)
+		if err := node.Decode(c); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal routing connector %s: %w", connectorID, err)
 		}
-		return &c, nil
+		return c, nil
 	default:
 		return nil, fmt.Errorf("unknown connector type %s for connector %s", connectorType, connectorID)
 	}

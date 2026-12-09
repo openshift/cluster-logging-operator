@@ -27,14 +27,19 @@ func (receiverMap *Receivers) UnmarshalYAML(value *yaml.Node) error {
 }
 
 // decodeReceiver decodes a YAML node into a specific receiver type
+// decodeReceiver decodes a YAML node into a specific receiver type. The
+// receiver is constructed with its identity first, so the decoded
+// receiver's ID() and ReceiverType() stay valid and a Merge does not
+// collapse it under an empty key
 func decodeReceiver(receiverType, receiverID string, node *yaml.Node) (types.Receiver, error) {
+	_, name := types.ParseComponentID(receiverID)
 	switch types.ReceiverType(receiverType) {
 	case types.ReceiverTypeFileLog:
-		var r receivers.FileLog
-		if err := node.Decode(&r); err != nil {
+		r := receivers.NewFileLog(name)
+		if err := node.Decode(r); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal file_log receiver %s: %w", receiverID, err)
 		}
-		return &r, nil
+		return r, nil
 	default:
 		return nil, fmt.Errorf("unknown receiver type %s for receiver %s", receiverType, receiverID)
 	}

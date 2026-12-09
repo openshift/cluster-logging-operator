@@ -112,7 +112,7 @@ func New(id string, o *adapters.Output, inputs []string, secrets observability.S
 
 	var builder strings.Builder
 	if o.Splunk.Source != "" {
-		builder.WriteString(fmt.Sprintf("._internal.splunk.source = %s", commontemplate.TransformUserTemplateToVRL(o.Splunk.Source)))
+		fmt.Fprintf(&builder, "._internal.splunk.source = %s", commontemplate.TransformUserTemplateToVRL(o.Splunk.Source))
 	} else {
 		builder.WriteString(sourceTmpl)
 	}
@@ -122,9 +122,9 @@ func New(id string, o *adapters.Output, inputs []string, secrets observability.S
 		quotedSegments := vectorhelpers.QuotePathSegments(path)
 		quotedPathArray := fmt.Sprintf("[%s]", strings.Join(quotedSegments, ","))
 		if o.Splunk.SourceType != "" {
-			builder.WriteString(fmt.Sprintf(payloadKeysourceTypeTmpl, quotedPathArray, commontemplate.TransformUserTemplateToVRL(o.Splunk.SourceType)))
+			fmt.Fprintf(&builder, payloadKeysourceTypeTmpl, quotedPathArray, commontemplate.TransformUserTemplateToVRL(o.Splunk.SourceType))
 		} else {
-			builder.WriteString(fmt.Sprintf(payloadKeyTmpl, quotedPathArray))
+			fmt.Fprintf(&builder, payloadKeyTmpl, quotedPathArray)
 		}
 	} else {
 		builder.WriteString("\n._internal.splunk.sourcetype = \"_json\"\n")
@@ -133,7 +133,7 @@ func New(id string, o *adapters.Output, inputs []string, secrets observability.S
 	var indexedFields []string
 	if o.Splunk.IndexedFields != nil {
 		pathSegmentArrayStr, remapped := vectorhelpers.GenerateQuotedPathSegmentArrayStr(o.Splunk.IndexedFields)
-		builder.WriteString(fmt.Sprintf(indexedFieldsRemap, pathSegmentArrayStr))
+		fmt.Fprintf(&builder, indexedFieldsRemap, pathSegmentArrayStr)
 		indexedFields = remapped
 	}
 	splunkMetadataID := vectorhelpers.MakeID(id, "metadata")

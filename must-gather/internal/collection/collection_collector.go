@@ -168,7 +168,7 @@ func (c *Collector) getEnv(ctx context.Context, namespace, podName, destFolder, 
 			for _, line := range lines {
 				if re.MatchString(line) {
 					c.logger.Log("----- Getting buildInfo")
-					output.WriteString(fmt.Sprintf("Image info: %s\n", line))
+					fmt.Fprintf(&output, "Image info: %s\n", line)
 
 					// Get build date
 					buildDateOutput, err := c.client.PodExec(ctx, namespace, podName, container.Name,

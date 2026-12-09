@@ -182,7 +182,7 @@ if !exists(.%s) {
 }`
 	sb := strings.Builder{}
 	for _, v := range labels {
-		sb.WriteString(fmt.Sprintf(k8sEventLabel, v, v))
+		fmt.Fprintf(&sb, k8sEventLabel, v, v)
 	}
 	return sb.String()
 }

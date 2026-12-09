@@ -622,7 +622,7 @@ func NewEvent(ref *v1.ObjectReference, eventType, reason, message string) *v1.Ev
 // are counted as 1 if non-zero. Cycles are not supported.
 func CountNonEmptyFields(s interface{}) int {
 	v := reflect.ValueOf(s)
-	for v.Kind() == reflect.Ptr {
+	for v.Kind() == reflect.Pointer {
 		if v.IsNil() {
 			return 0
 		}
@@ -637,7 +637,7 @@ func CountNonEmptyFields(s interface{}) int {
 				continue
 			}
 			switch field.Kind() {
-			case reflect.Ptr:
+			case reflect.Pointer:
 				if field.IsNil() {
 					continue
 				}

@@ -48,7 +48,7 @@ func isNil(i interface{}) bool {
 		return true
 	}
 	switch reflect.TypeOf(i).Kind() {
-	case reflect.Ptr, reflect.Map, reflect.Array, reflect.Chan, reflect.Slice:
+	case reflect.Pointer, reflect.Map, reflect.Array, reflect.Chan, reflect.Slice:
 		return reflect.ValueOf(i).IsNil()
 	}
 	return false
@@ -86,7 +86,7 @@ func DeepFields(iface interface{}, namePrefix string) ([]reflect.Value, []string
 				values = append(values, v)
 				names = append(names, n)
 			}
-		case reflect.Ptr:
+		case reflect.Pointer:
 			if !isNil(v.Interface()) {
 				elm := v.Elem()
 				moreFields, moreNames := DeepFields(elm.Interface(), n+"_")
@@ -202,7 +202,7 @@ func CompareLog(template interface{}, actual interface{}) (string, bool, error) 
 				foundMatchFields = true
 				log.V(3).Info("CompareLog: comparing", "name", templateFieldName)
 				if !isNil(templateFieldValue) { // Are we interested this field?
-					if templateFieldValues[j].Kind() == reflect.Ptr { // Skip skeleton structure fields
+					if templateFieldValues[j].Kind() == reflect.Pointer { // Skip skeleton structure fields
 						log.V(3).Info("CompareLog: skipping skeleton", "name", templateFieldName)
 						break
 					}

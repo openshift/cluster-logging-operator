@@ -45,7 +45,7 @@ func Marshal(v interface{}) (string, error) {
 // would allow arbitrary TOML injection into the generated collector configuration.
 func validateLiteralMultiline(v reflect.Value, path string) error {
 	switch v.Kind() {
-	case reflect.Ptr, reflect.Interface:
+	case reflect.Pointer, reflect.Interface:
 		if v.IsNil() {
 			return nil
 		}

@@ -44,7 +44,7 @@ var _ = Describe("[Functional][Metrics] Discarded source logs metrics", func() {
 			ToHttpOutput()
 
 		framework.VisitConfig = func(conf string) string {
-			return strings.ReplaceAll(conf, "max_line_bytes = 3145728", "max_line_bytes = 256")
+			return strings.ReplaceAll(conf, "max_line_bytes: 3145728", "max_line_bytes: 256")
 		}
 
 		roleName := fmt.Sprintf("%s-metrics-reader", framework.Name)

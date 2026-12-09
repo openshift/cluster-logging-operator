@@ -57,40 +57,52 @@ func (c *VectorCollector) Image() string {
 	return utils.GetComponentImage(constants.VectorName)
 }
 
-const fakeJournal = `
-[sources.fake_input_infrastructure_journal]
-type = "file"
-include = ["/var/log/fakejournal/0.log"]
-host_key = "hostname"
-glob_minimum_cooldown_ms = 15000
+// fakeJournalSource replaces the journald source with a file source reading
+// the fake journal written by the test framework. It must stay in the same
+// YAML shape (2-space indent, sorted keys) as the generated collector config.
+const fakeJournalSource = `  fake_input_infrastructure_journal:
+    glob_minimum_cooldown_ms: 15000
+    host_key: hostname
+    include:
+    - /var/log/fakejournal/0.log
+    type: file
+`
 
-[transforms.parse_journal_message]
-type= "remap"
-inputs = ["fake_input_infrastructure_journal"]
-source = '''
-  content = parse_json!(.message)
-  .parsed = content
-'''
-
-[transforms.input_infrastructure_journal]
-type = "remap"
-inputs = ["parse_journal_message"]
-source = '''
-if exists(.parsed) {
-  for_each(object!(.parsed)) -> |key,value| {
-    . = set!(.,[key],value)
-  }	
-  del(.parsed)
-}
-if exists(.MESSAGE) {
-  .message = del(.MESSAGE)
-}
-'''
-
+// fakeJournalTransforms parse the fake journal entries. The second transform
+// keeps the name of the removed journald source so the downstream
+// input_infrastructure_journal_meta transform keeps its wiring.
+const fakeJournalTransforms = `  parse_journal_message:
+    inputs:
+    - fake_input_infrastructure_journal
+    source: |-
+      content = parse_json!(.message)
+      .parsed = content
+    type: remap
+  input_infrastructure_journal:
+    inputs:
+    - parse_journal_message
+    source: |-
+      if exists(.parsed) {
+        for_each(object!(.parsed)) -> |key,value| {
+          . = set!(.,[key],value)
+        }
+        del(.parsed)
+      }
+      if exists(.MESSAGE) {
+        .message = del(.MESSAGE)
+      }
+    type: remap
 `
 
 func (c *VectorCollector) ModifyConfig(conf string) string {
-	//remove journal for now since we can not mimic it
-	re := regexp.MustCompile(`(?msU)\[sources\.input_infrastructure_journal\].*^\n`)
-	return string(re.ReplaceAll([]byte(conf), []byte(fakeJournal)))
+	//remove journal for now since we can not mimic it: swap the journald source
+	//for a file source reading the fake journal, and rewire the journal pipeline
+	re := regexp.MustCompile(`(?m)^  input_infrastructure_journal:\n(?:    .*\n?)*`)
+	if !re.MatchString(conf) {
+		return conf
+	}
+	conf = string(re.ReplaceAll([]byte(conf), []byte("")))
+	conf = strings.Replace(conf, "sources:\n", "sources:\n"+fakeJournalSource, 1)
+	conf = strings.Replace(conf, "transforms:\n", "transforms:\n"+fakeJournalTransforms, 1)
+	return conf
 }

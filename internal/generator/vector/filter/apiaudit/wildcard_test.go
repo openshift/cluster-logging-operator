@@ -21,10 +21,17 @@ var _ = Describe("wildcard matching", func() {
 		Entry("", `*abc*`, `.*abc.*`),
 		Entry("", `*`, `.*`))
 
-	DescribeTable("generates regexp from list of wildcards",
-		func(wildcards []string, regexp string, match, nomatch []string) {
-			Expect(regexp).To(Equal(matchAny(wildcards)))
-			re := regexp[2 : len(regexp)-1] //  Strip VRL r'' quotes
+	DescribeTable("generates a VRL raw string literal with a regexp matching the wildcards",
+		func(wildcards []string, expected string, match, nomatch []string) {
+			rendered := matchAny(wildcards)
+			Expect(rendered).To(Equal(expected))
+			// The literal must be raw (r'...') so match() gets a regex-typed
+			// pattern, and its content must not contain a single quote (which
+			// would terminate the literal) or control characters.
+			Expect(rendered).To(HavePrefix(`r'^`))
+			Expect(rendered).To(HaveSuffix(`$'`))
+			re := rendered[2 : len(rendered)-1]
+			Expect(re).ToNot(ContainSubstring("'"))
 			for _, s := range match {
 				Expect(s).To(MatchRegexp(re))
 			}
@@ -32,6 +39,40 @@ var _ = Describe("wildcard matching", func() {
 				Expect(s).NotTo(MatchRegexp(re))
 			}
 		},
-		Entry("", []string{"*a*", "b*", "*c", "d"}, `r'^(.*a.*|b.*|.*c|d)$'`, []string{"1a2", "b", "b/foo", "foo/c"}, []string{"/b", "x/", "foo", ""}),
-		Entry("", []string{"*/status"}, `r'^(.*/status)$'`, []string{"foo/status", "/status"}, []string{"status", "/foo/status/x"}))
+		Entry("simple wildcards",
+			[]string{"*a*", "b*", "*c", "d"},
+			`r'^(.*a.*|b.*|.*c|d)$'`,
+			[]string{"1a2", "b", "b/foo", "foo/c"},
+			[]string{"/b", "x/", "foo", ""}),
+		Entry("path wildcards",
+			[]string{"*/status"},
+			`r'^(.*/status)$'`,
+			[]string{"foo/status", "/status"},
+			[]string{"status", "/foo/status/x"}),
+		// A single quote in a value must not terminate the raw literal: it is
+		// rewritten to the equivalent \xNN regexp escape.
+		Entry("single quote in value",
+			[]string{"o'brien"},
+			`r'^(o\x27brien)$'`,
+			[]string{"o'brien"},
+			[]string{"obrien"}),
+		// Regex metacharacters keep their QuoteMeta backslash escapes.
+		Entry("regex metacharacter in value",
+			[]string{"a.b"},
+			`r'^(a\.b)$'`,
+			[]string{"a.b"},
+			[]string{"axb"}),
+		// A double quote is safe inside a raw literal.
+		Entry("double quote in value",
+			[]string{`x"y`},
+			`r'^(x"y)$'`,
+			[]string{`x"y`},
+			[]string{"xy"}),
+		// Control characters cannot appear in a single-line raw literal; they
+		// are rewritten to \xNN escapes matching the same bytes.
+		Entry("newline in value",
+			[]string{"a\nb"},
+			`r'^(a\x0ab)$'`,
+			[]string{"a\nb"},
+			[]string{"ab"}))
 })

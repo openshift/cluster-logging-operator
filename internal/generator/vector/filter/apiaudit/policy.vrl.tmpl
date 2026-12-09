@@ -27,7 +27,7 @@ if is_string(.auditID) && is_string(.verb) {
       {{- end -}}
     ) && {{end -}}
     true) {
-    .level = "{{.Level}}"
+    .level = {{.Level | json}}
   {{- with .OmitStages}}
     if includes({{. | json}}, .stage) { .level = "None" }
   {{- end}}
@@ -70,7 +70,7 @@ if is_string(.auditID) && is_string(.verb) {
 
 {{- define "groupResource" -}}
    {{ if .Group -}}
-     .objectRef.apiGroup == "{{.Group}}"
+     .objectRef.apiGroup == {{.Group | json}}
    {{- else -}}
      (is_null(.objectRef.apiGroup) || string!(.objectRef.apiGroup) == "")
    {{- end -}}

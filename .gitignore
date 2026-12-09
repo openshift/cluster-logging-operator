@@ -1,6 +1,6 @@
 test.cov
 coverage.html
-benchmark*/
+/benchmark*/
 .make
 **/.kube/*
 Dockerfile.local
@@ -92,3 +92,4 @@ tags
 .target/
 
 .claude/settings.local.json
+test-output/

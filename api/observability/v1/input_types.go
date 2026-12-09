@@ -279,6 +279,14 @@ type AuditInputTuningSpec struct {
 	// +kubebuilder:validation:Optional
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Ignore Older"
 	IgnoreOlder *metav1.Duration `json:"ignoreOlder,omitempty"`
+
+	// MaxMessageSize  The maximum message length in bytes that a single log event can be.
+	// Messages exceeding this limit are truncated to the configured size. Note: file-based audit
+	// sources do not support line merging, so this setting applies to individual log lines as read from the file.
+	// Defaults to 3Mi when not specified. Must not exceed 126Mi; values above this maximum are rejected.
+	// +kubebuilder:validation:Optional
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Max Message Size"
+	MaxMessageSize *resource.Quantity `json:"maxMessageSize,omitempty"`
 }
 
 // Audit enables audit logs.

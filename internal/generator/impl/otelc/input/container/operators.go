@@ -37,15 +37,21 @@ var (
 // because stanza's RE2 regexes cannot backreference the opening quote to
 // require the closing one, and the unquoted form needs a word boundary so
 // prefixes like "debugger" are declined
-// infraNamespaceExpr matches the infrastructure namespaces, mirroring the
-// vector implementation, which derives every container record's log type
-// from its namespace rather than from the input that collected it
-const infraNamespaceExpr = `match(resource["k8s.namespace.name"], "^default$|^openshift(-.+)?$|^kube(-.+)?$")`
-
 const (
 	levelTokenQuoted   = `(?i)\b(?:level|severity|lvl)="(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)"`
 	levelTokenUnquoted = `(?i)\b(?:level|severity|lvl)=(?P<level>emerg(?:ency)?|alert|crit(?:ical)?|err(?:or)?|fatal|severe|warn(?:ing)?|notice|info(?:rmational)?|debug|trace)\b`
 )
+
+// infraNamespaceExpr matches the infrastructure namespaces of the
+// receivers' include contract (container.InfraNamespaces: default,
+// openshift*, kube*), from which every container record's log type is
+// derived like the vector implementation derives it from the namespace. A
+// namespace beginning with openshift or kube is infrastructure with or
+// without a hyphenated suffix: this matches the collection globs, unlike
+// vector's runtime VRL which requires the hyphenated form and would label
+// such records application while its own infrastructure input still
+// collects them
+const infraNamespaceExpr = `match(resource["k8s.namespace.name"], "^default$|^openshift.*$|^kube.*$")`
 
 // NewOperators creates the operator pipeline for parsing CRI-O container logs
 // and mapping them to the attributes defined in:

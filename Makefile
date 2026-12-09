@@ -179,6 +179,16 @@ image: .target/image
 # - override the .cache dir for CI, where $HOME/.cache may not be writable.
 # - don't run with --fix in CI, complain about everything. Do try to auto-fix outside of CI.
 export GOLANGCI_LINT_CACHE=$(CURDIR)/.cache
+
+# The linter analyzes packages with the toolchain that builds them, and the
+# pinned golangci-lint only understands the build metadata of the Go line
+# the module declares: auto resolves to the host's toolchain instead (e.g.
+# the 1.27 devel on rawhide hosts), which aborts the linter with "file
+# requires newer Go version". Pin the whole lint chain to the go directive
+# of go.mod, the version the module and CI build with
+GO_MOD_GO = $(shell awk '/^go /{print $$2}' go.mod)
+$(GOLANGCI_LINT) lint lint-repo: export GOTOOLCHAIN = go$(GO_MOD_GO)
+
 lint:  $(GOLANGCI_LINT) lint-repo
 	$(GOLANGCI_LINT) run --color=never  --timeout=3m $(if $(CI),,--fix)
 .PHONY: lint

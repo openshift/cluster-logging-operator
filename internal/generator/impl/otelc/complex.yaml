@@ -12,10 +12,10 @@ receivers:
             - /var/log/pods/openshift-logging_elasticsearch-*/*/*
             - /var/log/pods/openshift-logging_kibana-*/*/*
             - /var/log/pods/openshift-logging_logfilesmetricexporter-*/*/*
-            - /var/log/pods/*_collector-*/*/*
+            - /var/log/pods/openshift-logging_instance-collector-*/*/*
         start_at: end
         compression: auto
-        max_log_size: 3145728
+        max_log_size: 262144
         include_file_path: true
         operators:
             - type: container
@@ -96,7 +96,7 @@ receivers:
               id: add_log_type_infra
               output: add_log_type_app
               field: resource["openshift.log.type"]
-              if: match(resource["k8s.namespace.name"], "^default$|^openshift(-.+)?$|^kube(-.+)?$")
+              if: match(resource["k8s.namespace.name"], "^default$|^openshift.*$|^kube.*$")
               value: infrastructure
             - type: add
               id: add_log_type_app
@@ -126,10 +126,10 @@ receivers:
             - /var/log/pods/default_*/*/*
             - /var/log/pods/kube*_*/*/*
             - /var/log/pods/openshift*_*/*/*
-            - /var/log/pods/*_collector-*/*/*
+            - /var/log/pods/openshift-logging_instance-collector-*/*/*
         start_at: end
         compression: auto
-        max_log_size: 3145728
+        max_log_size: 262144
         include_file_path: true
         operators:
             - type: container
@@ -210,7 +210,7 @@ receivers:
               id: add_log_type_infra
               output: add_log_type_app
               field: resource["openshift.log.type"]
-              if: match(resource["k8s.namespace.name"], "^default$|^openshift(-.+)?$|^kube(-.+)?$")
+              if: match(resource["k8s.namespace.name"], "^default$|^openshift.*$|^kube.*$")
               value: infrastructure
             - type: add
               id: add_log_type_app
@@ -266,16 +266,46 @@ exporters:
         tls:
             ca_file: /var/conf/configmap-openshift-service-ca-crt/ca-bundle.crt
             min_version: "1.2"
+            cipher_suites:
+                - TLS_AES_128_GCM_SHA256
+                - TLS_AES_256_GCM_SHA384
+                - TLS_CHACHA20_POLY1305_SHA256
+                - ECDHE-ECDSA-AES128-GCM-SHA256
+                - ECDHE-RSA-AES128-GCM-SHA256
+                - ECDHE-ECDSA-AES256-GCM-SHA384
+                - ECDHE-RSA-AES256-GCM-SHA384
+                - ECDHE-ECDSA-CHACHA20-POLY1305
+                - ECDHE-RSA-CHACHA20-POLY1305
     otlp_http/output_default_lokistack_audit:
         endpoint: https://logging-loki-gateway-http.openshift-logging.svc:8080/api/logs/v1/audit/otlp
         tls:
             ca_file: /var/conf/configmap-openshift-service-ca-crt/ca-bundle.crt
             min_version: "1.2"
+            cipher_suites:
+                - TLS_AES_128_GCM_SHA256
+                - TLS_AES_256_GCM_SHA384
+                - TLS_CHACHA20_POLY1305_SHA256
+                - ECDHE-ECDSA-AES128-GCM-SHA256
+                - ECDHE-RSA-AES128-GCM-SHA256
+                - ECDHE-ECDSA-AES256-GCM-SHA384
+                - ECDHE-RSA-AES256-GCM-SHA384
+                - ECDHE-ECDSA-CHACHA20-POLY1305
+                - ECDHE-RSA-CHACHA20-POLY1305
     otlp_http/output_default_lokistack_infrastructure:
         endpoint: https://logging-loki-gateway-http.openshift-logging.svc:8080/api/logs/v1/infrastructure/otlp
         tls:
             ca_file: /var/conf/configmap-openshift-service-ca-crt/ca-bundle.crt
             min_version: "1.2"
+            cipher_suites:
+                - TLS_AES_128_GCM_SHA256
+                - TLS_AES_256_GCM_SHA384
+                - TLS_CHACHA20_POLY1305_SHA256
+                - ECDHE-ECDSA-AES128-GCM-SHA256
+                - ECDHE-RSA-AES128-GCM-SHA256
+                - ECDHE-ECDSA-AES256-GCM-SHA384
+                - ECDHE-RSA-AES256-GCM-SHA384
+                - ECDHE-ECDSA-CHACHA20-POLY1305
+                - ECDHE-RSA-CHACHA20-POLY1305
 connectors:
     routing/pipeline:
         error_mode: ignore

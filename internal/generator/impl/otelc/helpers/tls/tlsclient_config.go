@@ -1,6 +1,8 @@
 package tls
 
 import (
+	"strings"
+
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	collectorcommon "github.com/openshift/cluster-logging-operator/internal/collector/common"
 	"github.com/openshift/cluster-logging-operator/internal/generator/framework"
@@ -66,14 +68,17 @@ func collectorTLSVersion(version string) string {
 }
 
 // SetTLSProfile updates the tls and cipher specs from the options given,
-// converting the minimum version to the collector-supported form
+// converting the minimum version to the collector-supported form and the
+// resolved cipher list to the collector's suite list: the minimum version
+// alone does not enforce a custom TLS security profile's cipher
+// restrictions
 // TODO: Remove internal/generator/vector/output/common/tls
 func SetTLSProfile(t *types.TlsClientConfig, op utils.Options) *types.TlsClientConfig {
 	if version, found := op[framework.MinTLSVersion]; found {
 		t.MinVersion = collectorTLSVersion(version.(string))
 	}
-	//if ciphers, found := op[framework.Ciphers]; found {
-	//	t.CipherSuites = ciphers.(string)
-	//}
+	if ciphers, found := op[framework.Ciphers]; found {
+		t.CipherSuites = strings.Split(ciphers.(string), ",")
+	}
 	return t
 }

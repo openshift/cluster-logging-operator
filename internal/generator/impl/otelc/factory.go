@@ -6,7 +6,6 @@ import (
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
 	"github.com/openshift/cluster-logging-operator/internal/factory"
-	"github.com/openshift/cluster-logging-operator/internal/generator/framework"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/filter"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/input"
@@ -23,15 +22,11 @@ func NewConfig(secrets map[string]*corev1.Secret, clfspec obs.ClusterLogForwarde
 	inputsToReceivers := map[string]api.Receivers{}
 	inputProcessors := api.Processors{}
 	for _, i := range clfspec.Inputs {
-		receivers, processors := input.New(i, resNames, secrets, op)
+		receivers, processors := input.New(i, resNames, namespace, secrets, op)
 		inputsToReceivers[i.Name] = receivers
 		config.AddReceivers(receivers)
 		inputProcessors.Merge(processors)
 	}
-
-	// resolve the cluster TLS profile into the options the outputs apply to
-	// their exporters' TLS configuration, like the vector implementation
-	framework.SetTLSProfileOptionsFrom(op, nil)
 
 	outputsToExporters := map[string]api.Exporters{}
 	outputsToTenants := map[string]map[string]string{}

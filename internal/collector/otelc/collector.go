@@ -32,6 +32,10 @@ type PodSpecFactory interface {
 	// spec.collector.maxUnavailable, the annotation fallback, or the
 	// documented default
 	MaxUnavailable() intstr.IntOrString
+
+	// ConfigMapHash returns the content hash of the output configmaps
+	// mounted by the collector
+	ConfigMapHash() string
 }
 
 // NewOpenTelemetryCollector returns the OpenTelemetryCollector custom
@@ -46,7 +50,10 @@ type PodSpecFactory interface {
 // The collector configuration is carried as the structured spec.config the
 // operator distributes to the workload. In daemonset mode the resolved
 // maxUnavailable rollout setting is carried into the daemonset update
-// strategy, like the daemonsets this operator deploys itself
+// strategy, like the daemonsets this operator deploys itself, and the
+// content hash of the mounted output configmaps rides in the pod template
+// annotations, so the otel operator rolls the workload when their content
+// changes
 func NewOpenTelemetryCollector(f PodSpecFactory, forwarder obs.ClusterLogForwarder, name, config, clusterID string, trustedCABundle *corev1.ConfigMap, tlsProfileSpec configv1.TLSProfileSpec, ownerRef metav1.OwnerReference) (*otelv1beta1.OpenTelemetryCollector, error) {
 
 	mode := otelv1beta1.ModeDaemonSet
@@ -77,6 +84,13 @@ func NewOpenTelemetryCollector(f PodSpecFactory, forwarder obs.ClusterLogForward
 					MaxUnavailable: &maxUnavailable,
 				},
 			}
+		}
+		// roll the workload when the mounted output configmap content
+		// changes, mirroring the annotation on the daemonsets this operator
+		// deploys itself. The trusted CA bundle hash keeps riding in the
+		// container environment, as before
+		otelcol.Spec.PodAnnotations = map[string]string{
+			constants.AnnotationConfigMapHash: f.ConfigMapHash(),
 		}
 	}), nil
 }

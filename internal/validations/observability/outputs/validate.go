@@ -7,14 +7,20 @@ import (
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	internalcontext "github.com/openshift/cluster-logging-operator/internal/api/context"
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
+	collectorcommon "github.com/openshift/cluster-logging-operator/internal/collector/common"
 	otelcoutput "github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/output"
 	"github.com/openshift/cluster-logging-operator/internal/validations/observability/common"
 )
 
 func Validate(context internalcontext.ForwarderContext) {
 	pipelines := internalobs.Pipelines(context.Forwarder.Spec.Pipelines)
+	// configmap mount directory collisions of the otel collector, across
+	// all outputs: attached to each implicated output's condition
+	collisions := otelcConfigMapMountCollisions(context)
+
 	for _, out := range context.Forwarder.Spec.Outputs {
 		messages := []string{}
+		messages = append(messages, collisions[out.Name]...)
 		configs := internalobs.SecretReferencesAsValueReferences(out)
 		if out.TLS != nil {
 			messages = append(messages, validateURLAccordingToTLS(out)...)
@@ -111,6 +117,52 @@ func validateOtelcSupportedOutputType(forwarder obs.ClusterLogForwarder, output 
 	if !otelcoutput.IsSupportedType(output.Type) {
 		return append(results, fmt.Sprintf("output %q of type %q is not supported by the otel collector implementation: supported output types are %s and %s",
 			output.Name, output.Type, obs.OutputTypeLokiStack, obs.OutputTypeOTLP))
+	}
+	return results
+}
+
+// otelcConfigMapMountCollisions returns, per output name, the messages for
+// configmap references whose sanitized mount directories collide. The otelc
+// collector mounts each output configmap at the OpenTelemetry operator's
+// convention (see collectorcommon.OtelConfigMapVolumeName), where distinct configmap
+// names can fold to the same directory: dots become dashes and names
+// truncate at 63 characters. The naming convention cannot guarantee
+// distinct directories, so colliding references are rejected here instead
+func otelcConfigMapMountCollisions(context internalcontext.ForwarderContext) map[string][]string {
+	results := map[string][]string{}
+	if !internalobs.IsOtelc(*context.Forwarder) {
+		return results
+	}
+	type mount struct {
+		output    string
+		configMap string
+	}
+	mounted := map[string]mount{}
+	for _, out := range context.Forwarder.Spec.Outputs {
+		for _, ref := range configMapReferences(out) {
+			directory := collectorcommon.OtelConfigMapVolumeName(ref.ConfigMapName)
+			if first, found := mounted[directory]; found && first.configMap != ref.ConfigMapName {
+				message := fmt.Sprintf("configmaps %q and %q (output %q) mount to the same directory, which the otel collector cannot mount both at",
+					first.configMap, ref.ConfigMapName, first.output)
+				results[first.output] = append(results[first.output], message)
+				results[out.Name] = append(results[out.Name], message)
+			}
+			mounted[directory] = mount{output: out.Name, configMap: ref.ConfigMapName}
+		}
+	}
+	return results
+}
+
+// configMapReferences returns the configmap value references an output
+// carries, e.g. its TLS trust stores
+func configMapReferences(out obs.OutputSpec) (results []*obs.ValueReference) {
+	if out.TLS == nil {
+		return results
+	}
+	for _, ref := range internalobs.ValueReferences(out.TLS.TLSSpec) {
+		if ref != nil && ref.ConfigMapName != "" {
+			results = append(results, ref)
+		}
 	}
 	return results
 }

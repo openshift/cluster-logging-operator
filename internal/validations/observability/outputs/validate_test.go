@@ -2,6 +2,7 @@ package outputs
 
 import (
 	"fmt"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -212,6 +213,49 @@ var _ = Describe("Validating outputs", func() {
 			Validate(context)
 			Expect(context.Forwarder.Status.OutputConditions).To(HaveLen(1))
 			Expect(context.Forwarder.Status.OutputConditions[0]).To(matchers.MatchCondition("my-lokistack", true, obs.ReasonValidationSuccess, ".*"))
+		})
+
+		It("should reject configmap references whose mount directories collide", func() {
+			// the OpenTelemetry operator's mount convention folds dots to
+			// dashes: distinct configmap names, one directory
+			context := createContextWithCollector(obs.CollectorTypeOtel, []obs.OutputSpec{
+				{
+					Name: "first",
+					Type: obs.OutputTypeOTLP,
+					OTLP: &obs.OTLP{URL: "https://localhost:4318/v1/logs"},
+					TLS: &obs.OutputTLSSpec{
+						TLSSpec: obs.TLSSpec{
+							CA: &obs.ValueReference{
+								Key:           "ca-bundle.crt",
+								ConfigMapName: "ca.one",
+							},
+						},
+					},
+				},
+				{
+					Name: "second",
+					Type: obs.OutputTypeOTLP,
+					OTLP: &obs.OTLP{URL: "https://localhost:4318/v1/logs"},
+					TLS: &obs.OutputTLSSpec{
+						TLSSpec: obs.TLSSpec{
+							CA: &obs.ValueReference{
+								Key:           "ca-bundle.crt",
+								ConfigMapName: "ca-one",
+							},
+						},
+					},
+				},
+			})
+			Validate(context)
+
+			// both implicated outputs carry the collision on their condition
+			Expect(context.Forwarder.Status.OutputConditions).To(HaveLen(2))
+			for _, condition := range context.Forwarder.Status.OutputConditions {
+				Expect(condition).To(matchers.MatchCondition(
+					strings.TrimPrefix(condition.Type, obs.ConditionTypeValidOutputPrefix), false,
+					obs.ReasonValidationFailure,
+					".*configmaps .ca.one. and .ca-one. .* mount to the same directory.*"))
+			}
 		})
 
 		It("should not apply the otelc restriction to the vector collector", func() {

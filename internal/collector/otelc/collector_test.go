@@ -110,6 +110,10 @@ var _ = Describe("NewOpenTelemetryCollector", func() {
 		Expect(otelcol.Name).To(Equal("collector-test"))
 		Expect(otelcol.Spec.Mode).To(Equal(otelv1beta1.ModeDaemonSet))
 
+		// the content hash of the mounted output configmaps rides in the pod
+		// template annotations, rolling the workload on content change
+		Expect(otelcol.Spec.PodAnnotations).To(HaveKeyWithValue(constants.AnnotationConfigMapHash, Not(BeEmpty())))
+
 		// the resolved maxUnavailable rollout setting (the default here)
 		// carries into the otel operator's daemonset update strategy
 		Expect(otelcol.Spec.DaemonSetUpdateStrategy.RollingUpdate).ToNot(BeNil())

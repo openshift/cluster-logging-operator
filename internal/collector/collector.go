@@ -79,6 +79,13 @@ func (f *Factory) Tolerations() []v1.Toleration {
 func (f *Factory) Affinity() *v1.Affinity {
 	return f.CollectorSpec.Affinity
 }
+
+// ConfigMapHash returns the content hash of the output configmaps the
+// collector mounts
+func (f *Factory) ConfigMapHash() string {
+	return f.ConfigMaps.Hash64a()
+}
+
 func (f *Factory) MaxUnavailable() intstr.IntOrString {
 	if f.CollectorSpec.MaxUnavailable != nil {
 		return *f.CollectorSpec.MaxUnavailable

@@ -60,8 +60,8 @@ func CollectorVisitor(collectorContainer *corev1.Container, podSpec *corev1.PodS
 	// collector config volume keep their factory mounts
 	configMapNames := map[string]string{}
 	for _, volume := range podSpec.Volumes {
-		if volume.VolumeSource.ConfigMap != nil {
-			configMapNames[volume.Name] = volume.VolumeSource.ConfigMap.LocalObjectReference.Name
+		if volume.ConfigMap != nil {
+			configMapNames[volume.Name] = volume.ConfigMap.Name
 		}
 	}
 	for i, mount := range collectorContainer.VolumeMounts {

@@ -157,6 +157,7 @@ skipped and the generated configuration carries no processor for it.
 |ViaQ compatibility attributes|Partial|The deprecated attributes required by consumers are emitted alongside their data model counterparts: `log_type`, `log_source`, `openshift.cluster_id`, `kubernetes.namespace_name`, `kubernetes.pod_name` and `kubernetes.container_name`. The remaining deprecated names (e.g. `kubernetes.host`) are not emitted
 |Static labels (openshift labels filter)|Supported|Forwarded as `openshift.label.*` resource attributes
 |Log level / severity detection|Partial|logfmt-style level tokens (`level=`, `severity=`, `lvl=`) over the full severity vocabulary are evaluated into `severityText`, `severityNumber` and the deprecated `level` attribute, defaulting to `default` when no token matches (matching vector's first detection attempt). The remaining vector detection attempts are gaps pending evaluation: klog headers, grok-style timestamp+level templates, structured patterns (`"level":"x"`, `Value:x`, `EM[0-9]` prefixes) and first-keyword-in-message matching. Severity text preserves the original token case where vector downcases
+|Max message size truncation|Partial|The configured `maxMessageSize` maps to the filelog receiver's `max_log_size`, applied per line before the container parser recombines partial fragments: a merged multi-fragment event can exceed the cap (vector's `max_merged_line_bytes` caps the merged event — a gap)
 |JSON parsing|Not supported|
 |Prune filter|Not supported|
 |Drop filter|Not supported|

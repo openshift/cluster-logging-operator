@@ -3,6 +3,7 @@ package container
 import (
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	collectorcommon "github.com/openshift/cluster-logging-operator/internal/collector/common"
+	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/internal/generator/forwarder/input/container"
 	"github.com/openshift/cluster-logging-operator/internal/generator/helpers"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api"
@@ -84,11 +85,11 @@ func New(spec obs.InputSpec) (receiver *receivers.FileLog, inputProcessors api.P
 
 			selector = spec.Application.Selector
 
-			// Get max message size
+			// Get max message size. Value() keeps fractional quantities
+			// like 1.5Ki usable: AsInt64 would decline the conversion and
+			// silently fall to the default
 			if spec.Application.Tuning != nil && spec.Application.Tuning.MaxMessageSize != nil {
-				if size, ok := spec.Application.Tuning.MaxMessageSize.AsInt64(); ok {
-					maxMsgSize = size
-				}
+				maxMsgSize = spec.Application.Tuning.MaxMessageSize.Value()
 			}
 		} else {
 			// Default excludes for infra namespaces
@@ -116,19 +117,23 @@ func New(spec obs.InputSpec) (receiver *receivers.FileLog, inputProcessors api.P
 		includes = helpers.NewContainerPathGlobBuilder().AddNamespaces(container.InfraNamespaces...).Build()
 		excludes = container.LoggingExcludes
 
-		// Get max message size if configured
+		// Get max message size if configured, fractional quantities
+		// included
 		if spec.Infrastructure != nil && spec.Infrastructure.Tuning != nil &&
 			spec.Infrastructure.Tuning.Container != nil &&
 			spec.Infrastructure.Tuning.Container.MaxMessageSize != nil {
-			if size, ok := spec.Infrastructure.Tuning.Container.MaxMessageSize.AsInt64(); ok {
-				maxMsgSize = size
-			}
+			maxMsgSize = spec.Infrastructure.Tuning.Container.MaxMessageSize.Value()
 		}
 	}
 
-	// Default max message size if not set (3MB, matching vector config)
+	// Default max message size when not set: vector's max_merged_line_bytes
+	// default (256Ki). Vector's MaxReadBytes is its line read budget, a
+	// different constant with no otelc counterpart. Note the receiver's
+	// max_log_size applies per line, before the container parser recombines
+	// partial fragments: a merged event can exceed the cap, a documented
+	// gap (vector's max_merged_line_bytes caps the merged entry)
 	if maxMsgSize == 0 {
-		maxMsgSize = container.MaxReadBytes
+		maxMsgSize = constants.DefaultMaxMessageSize
 	}
 
 	// Create base receiver ID (format: input_<name>_container)

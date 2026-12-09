@@ -119,12 +119,17 @@ var _ = Describe("Container Input Operators", func() {
 			}
 
 			// the infrastructure branch labels records of infrastructure
-			// namespaces, mirroring the vector implementation
+			// namespaces, matching the receivers' include contract
+			// (default, openshift*, kube*): a namespace beginning with
+			// openshift or kube is infrastructure with or without a
+			// hyphenated suffix, unlike vector's runtime VRL which would
+			// label such records application while its own infrastructure
+			// input still collects them
 			infra := byID["add_log_type_infra"]
 			Expect(infra.Type).To(Equal(operators.OperatorTypeAdd))
 			Expect(infra.Config).To(HaveKeyWithValue("value", "infrastructure"))
 			Expect(infra.Config).To(HaveKeyWithValue("if",
-				`match(resource["k8s.namespace.name"], "^default$|^openshift(-.+)?$|^kube(-.+)?$")`))
+				`match(resource["k8s.namespace.name"], "^default$|^openshift.*$|^kube.*$")`))
 
 			// the application branch is the fallback for ordinary namespaces
 			app := byID["add_log_type_app"]

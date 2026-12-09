@@ -2,6 +2,7 @@ package opentelemetry
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -32,8 +33,9 @@ const (
 
 	// the collection endpoints: the objects are created by POST, their
 	// names carried by the request bodies
-	operatorGroupURI = "apis/operators.coreos.com/v1/namespaces/%s/operatorgroups"
-	subscriptionURI  = "apis/operators.coreos.com/v1alpha1/namespaces/%s/subscriptions"
+	operatorGroupURI     = "apis/operators.coreos.com/v1/namespaces/%s/operatorgroups"
+	operatorGroupListURI = "apis/operators.coreos.com/v1/namespaces/%s/operatorgroups"
+	subscriptionURI      = "apis/operators.coreos.com/v1alpha1/namespaces/%s/subscriptions"
 
 	operatorGroupYaml = `
 apiVersion: operators.coreos.com/v1
@@ -108,15 +110,37 @@ func Deploy(f *framework.E2ETestFramework) error {
 		})
 	}
 
-	// Create operator group: an existing one from a prior or in-flight
-	// installation is left as is
-	ogUri := fmt.Sprintf(operatorGroupURI, Namespace)
-	if err = f.Client().RESTClient().Post().
-		RequestURI(ogUri).
-		SetHeader("Content-Type", "application/yaml").
-		Body([]byte(operatorGroupYaml)).
-		Do(context.TODO()).Error(); err != nil && !apierrors.IsAlreadyExists(err) {
+	// Reuse an existing operator group when the namespace has one: a
+	// namespace permits a single operator group, and the manifests may have
+	// been applied first under a different name. Create one only when none
+	// exists
+	ogListURI := fmt.Sprintf(operatorGroupListURI, Namespace)
+	ogList, err := f.Client().RESTClient().Get().RequestURI(ogListURI).Do(context.TODO()).Raw()
+	if err != nil {
 		return err
+	}
+	var existingOperatorGroups struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+		} `json:"items"`
+	}
+	if err = json.Unmarshal(ogList, &existingOperatorGroups); err != nil {
+		return err
+	}
+	if len(existingOperatorGroups.Items) == 0 {
+		ogUri := fmt.Sprintf(operatorGroupURI, Namespace)
+		if err = f.Client().RESTClient().Post().
+			RequestURI(ogUri).
+			SetHeader("Content-Type", "application/yaml").
+			Body([]byte(operatorGroupYaml)).
+			Do(context.TODO()).Error(); err != nil && !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+	} else {
+		clolog.V(1).Info("opentelemetry operator namespace already has an operator group; reusing it",
+			"namespace", Namespace, "operatorGroup", existingOperatorGroups.Items[0].Metadata.Name)
 	}
 
 	// Create the subscription: an existing one means an installation is

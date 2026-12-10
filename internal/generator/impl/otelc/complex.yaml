@@ -96,7 +96,7 @@ receivers:
               id: add_log_type_infra
               output: add_log_type_app
               field: resource["openshift.log.type"]
-              if: match(resource["k8s.namespace.name"], "^default$|^openshift.*$|^kube.*$")
+              if: hasPrefix(resource["k8s.namespace.name"], "openshift") || hasPrefix(resource["k8s.namespace.name"], "kube") || resource["k8s.namespace.name"] == "default"
               value: infrastructure
             - type: add
               id: add_log_type_app
@@ -210,7 +210,7 @@ receivers:
               id: add_log_type_infra
               output: add_log_type_app
               field: resource["openshift.log.type"]
-              if: match(resource["k8s.namespace.name"], "^default$|^openshift.*$|^kube.*$")
+              if: hasPrefix(resource["k8s.namespace.name"], "openshift") || hasPrefix(resource["k8s.namespace.name"], "kube") || resource["k8s.namespace.name"] == "default"
               value: infrastructure
             - type: add
               id: add_log_type_app
@@ -270,12 +270,12 @@ exporters:
                 - TLS_AES_128_GCM_SHA256
                 - TLS_AES_256_GCM_SHA384
                 - TLS_CHACHA20_POLY1305_SHA256
-                - ECDHE-ECDSA-AES128-GCM-SHA256
-                - ECDHE-RSA-AES128-GCM-SHA256
-                - ECDHE-ECDSA-AES256-GCM-SHA384
-                - ECDHE-RSA-AES256-GCM-SHA384
-                - ECDHE-ECDSA-CHACHA20-POLY1305
-                - ECDHE-RSA-CHACHA20-POLY1305
+                - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+                - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+                - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+                - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+                - TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
+                - TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
     otlp_http/output_default_lokistack_audit:
         endpoint: https://logging-loki-gateway-http.openshift-logging.svc:8080/api/logs/v1/audit/otlp
         tls:
@@ -285,12 +285,12 @@ exporters:
                 - TLS_AES_128_GCM_SHA256
                 - TLS_AES_256_GCM_SHA384
                 - TLS_CHACHA20_POLY1305_SHA256
-                - ECDHE-ECDSA-AES128-GCM-SHA256
-                - ECDHE-RSA-AES128-GCM-SHA256
-                - ECDHE-ECDSA-AES256-GCM-SHA384
-                - ECDHE-RSA-AES256-GCM-SHA384
-                - ECDHE-ECDSA-CHACHA20-POLY1305
-                - ECDHE-RSA-CHACHA20-POLY1305
+                - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+                - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+                - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+                - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+                - TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
+                - TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
     otlp_http/output_default_lokistack_infrastructure:
         endpoint: https://logging-loki-gateway-http.openshift-logging.svc:8080/api/logs/v1/infrastructure/otlp
         tls:
@@ -300,12 +300,12 @@ exporters:
                 - TLS_AES_128_GCM_SHA256
                 - TLS_AES_256_GCM_SHA384
                 - TLS_CHACHA20_POLY1305_SHA256
-                - ECDHE-ECDSA-AES128-GCM-SHA256
-                - ECDHE-RSA-AES128-GCM-SHA256
-                - ECDHE-ECDSA-AES256-GCM-SHA384
-                - ECDHE-RSA-AES256-GCM-SHA384
-                - ECDHE-ECDSA-CHACHA20-POLY1305
-                - ECDHE-RSA-CHACHA20-POLY1305
+                - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+                - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+                - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+                - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+                - TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
+                - TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
 connectors:
     routing/pipeline:
         error_mode: ignore

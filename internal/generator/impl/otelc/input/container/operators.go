@@ -50,8 +50,12 @@ const (
 // without a hyphenated suffix: this matches the collection globs, unlike
 // vector's runtime VRL which requires the hyphenated form and would label
 // such records application while its own infrastructure input still
-// collects them
-const infraNamespaceExpr = `match(resource["k8s.namespace.name"], "^default$|^openshift.*$|^kube.*$")`
+// collects them. The expression uses expr's hasPrefix builtin and plain
+// equality: the stanza expression environment provides no regex function
+// (expr-lang has none, and the stanza port registers none), so a match()
+// call errors at runtime, the operator is skipped, and the application
+// fallback would wrongly tag infrastructure records
+const infraNamespaceExpr = `hasPrefix(resource["k8s.namespace.name"], "openshift") || hasPrefix(resource["k8s.namespace.name"], "kube") || resource["k8s.namespace.name"] == "default"`
 
 // NewOperators creates the operator pipeline for parsing CRI-O container logs
 // and mapping them to the attributes defined in:

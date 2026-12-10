@@ -216,20 +216,21 @@ var _ = Describe("Validating outputs", func() {
 		})
 
 		It("should reject configmap references whose mount directories collide", func() {
-			// the OpenTelemetry operator's mount convention folds dots to
-			// dashes: distinct configmap names, one directory
+			// the OpenTelemetry operator's mount convention folds dots and
+			// underscores to dashes: distinct configmap names, one directory
+			caReference := func(configMapName string) *obs.ValueReference {
+				return &obs.ValueReference{
+					Key:           "ca-bundle.crt",
+					ConfigMapName: configMapName,
+				}
+			}
 			context := createContextWithCollector(obs.CollectorTypeOtel, []obs.OutputSpec{
 				{
 					Name: "first",
 					Type: obs.OutputTypeOTLP,
 					OTLP: &obs.OTLP{URL: "https://localhost:4318/v1/logs"},
 					TLS: &obs.OutputTLSSpec{
-						TLSSpec: obs.TLSSpec{
-							CA: &obs.ValueReference{
-								Key:           "ca-bundle.crt",
-								ConfigMapName: "ca.one",
-							},
-						},
+						TLSSpec: obs.TLSSpec{CA: caReference("ca.one")},
 					},
 				},
 				{
@@ -237,24 +238,29 @@ var _ = Describe("Validating outputs", func() {
 					Type: obs.OutputTypeOTLP,
 					OTLP: &obs.OTLP{URL: "https://localhost:4318/v1/logs"},
 					TLS: &obs.OutputTLSSpec{
-						TLSSpec: obs.TLSSpec{
-							CA: &obs.ValueReference{
-								Key:           "ca-bundle.crt",
-								ConfigMapName: "ca-one",
-							},
-						},
+						TLSSpec: obs.TLSSpec{CA: caReference("ca-one")},
+					},
+				},
+				{
+					Name: "third",
+					Type: obs.OutputTypeOTLP,
+					OTLP: &obs.OTLP{URL: "https://localhost:4318/v1/logs"},
+					TLS: &obs.OutputTLSSpec{
+						TLSSpec: obs.TLSSpec{CA: caReference("ca_one")},
 					},
 				},
 			})
 			Validate(context)
 
-			// both implicated outputs carry the collision on their condition
-			Expect(context.Forwarder.Status.OutputConditions).To(HaveLen(2))
+			// every output mounting the contested directory carries the
+			// collision, and the message accounts for all conflicting
+			// references, not only the most recently seen ones
+			Expect(context.Forwarder.Status.OutputConditions).To(HaveLen(3))
 			for _, condition := range context.Forwarder.Status.OutputConditions {
 				Expect(condition).To(matchers.MatchCondition(
 					strings.TrimPrefix(condition.Type, obs.ConditionTypeValidOutputPrefix), false,
 					obs.ReasonValidationFailure,
-					".*configmaps .ca.one. and .ca-one. .* mount to the same directory.*"))
+					`.*the configmaps "ca.one" \(output "first"\), "ca-one" \(output "second"\), "ca_one" \(output "third"\) all mount to the directory "configmap-ca-one".*`))
 			}
 		})
 

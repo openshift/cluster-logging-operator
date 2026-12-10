@@ -8,6 +8,7 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/generator/framework"
 	"github.com/openshift/cluster-logging-operator/internal/generator/helpers"
 	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/types"
+	tlsprofile "github.com/openshift/cluster-logging-operator/internal/tls"
 	"github.com/openshift/cluster-logging-operator/internal/utils"
 )
 
@@ -68,17 +69,24 @@ func collectorTLSVersion(version string) string {
 }
 
 // SetTLSProfile updates the tls and cipher specs from the options given,
-// converting the minimum version to the collector-supported form and the
-// resolved cipher list to the collector's suite list: the minimum version
-// alone does not enforce a custom TLS security profile's cipher
-// restrictions
+// converting the minimum version to the collector-supported form, and each
+// resolved cipher to the collector's suite form: the minimum version alone
+// does not enforce a custom TLS security profile's cipher restrictions
 // TODO: Remove internal/generator/vector/output/common/tls
 func SetTLSProfile(t *types.TlsClientConfig, op utils.Options) *types.TlsClientConfig {
 	if version, found := op[framework.MinTLSVersion]; found {
 		t.MinVersion = collectorTLSVersion(version.(string))
 	}
 	if ciphers, found := op[framework.Ciphers]; found {
-		t.CipherSuites = strings.Split(ciphers.(string), ",")
+		suites := strings.Split(ciphers.(string), ",")
+		// the collector accepts the Go crypto/tls CipherSuite.Name values
+		// (IANA form); the OpenShift profiles carry the OpenSSL names for
+		// their TLS 1.2 suites. Unmapped names pass through unchanged: the
+		// TLS 1.3 suites share both forms
+		for i, suite := range suites {
+			suites[i] = tlsprofile.OpenSSLToIANAName(suite)
+		}
+		t.CipherSuites = suites
 	}
 	return t
 }

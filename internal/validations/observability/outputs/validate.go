@@ -125,29 +125,52 @@ func validateOtelcSupportedOutputType(forwarder obs.ClusterLogForwarder, output 
 // configmap references whose sanitized mount directories collide. The otelc
 // collector mounts each output configmap at the OpenTelemetry operator's
 // convention (see collectorcommon.OtelConfigMapVolumeName), where distinct configmap
-// names can fold to the same directory: dots become dashes and names
-// truncate at 63 characters. The naming convention cannot guarantee
+// names can fold to the same directory: punctuation becomes dashes and
+// names truncate at 63 characters. The naming convention cannot guarantee
 // distinct directories, so colliding references are rejected here instead
 func otelcConfigMapMountCollisions(context internalcontext.ForwarderContext) map[string][]string {
 	results := map[string][]string{}
 	if !internalobs.IsOtelc(*context.Forwarder) {
 		return results
 	}
-	type mount struct {
+	// every reference to a mount directory is retained rather than
+	// overwritten, so a directory contested by three or more configmaps
+	// reports all of them, not only the most recently seen ones
+	type reference struct {
 		output    string
 		configMap string
 	}
-	mounted := map[string]mount{}
+	directories := map[string][]reference{}
 	for _, out := range context.Forwarder.Spec.Outputs {
 		for _, ref := range configMapReferences(out) {
 			directory := collectorcommon.OtelConfigMapVolumeName(ref.ConfigMapName)
-			if first, found := mounted[directory]; found && first.configMap != ref.ConfigMapName {
-				message := fmt.Sprintf("configmaps %q and %q (output %q) mount to the same directory, which the otel collector cannot mount both at",
-					first.configMap, ref.ConfigMapName, first.output)
-				results[first.output] = append(results[first.output], message)
-				results[out.Name] = append(results[out.Name], message)
+			directories[directory] = append(directories[directory], reference{output: out.Name, configMap: ref.ConfigMapName})
+		}
+	}
+
+	// the message accounting for every conflicting reference is attached to
+	// every output mounting the contested directory
+	for directory, references := range directories {
+		distinctConfigMaps := map[string]bool{}
+		for _, ref := range references {
+			distinctConfigMaps[ref.configMap] = true
+		}
+		if len(distinctConfigMaps) < 2 {
+			continue
+		}
+		conflicting := make([]string, 0, len(references))
+		for _, ref := range references {
+			conflicting = append(conflicting, fmt.Sprintf("%q (output %q)", ref.configMap, ref.output))
+		}
+		message := fmt.Sprintf("the configmaps %s all mount to the directory %q of the otel collector, which derives its name from the configmap name it sanitizes: these distinct names fold to the same directory, and the collector cannot mount them all at",
+			strings.Join(conflicting, ", "), directory)
+		reportedOutputs := map[string]bool{}
+		for _, ref := range references {
+			if reportedOutputs[ref.output] {
+				continue
 			}
-			mounted[directory] = mount{output: out.Name, configMap: ref.ConfigMapName}
+			reportedOutputs[ref.output] = true
+			results[ref.output] = append(results[ref.output], message)
 		}
 	}
 	return results

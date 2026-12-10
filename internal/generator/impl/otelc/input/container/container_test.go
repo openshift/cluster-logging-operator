@@ -129,7 +129,7 @@ var _ = Describe("Container Input Operators", func() {
 			Expect(infra.Type).To(Equal(operators.OperatorTypeAdd))
 			Expect(infra.Config).To(HaveKeyWithValue("value", "infrastructure"))
 			Expect(infra.Config).To(HaveKeyWithValue("if",
-				`match(resource["k8s.namespace.name"], "^default$|^openshift.*$|^kube.*$")`))
+				`hasPrefix(resource["k8s.namespace.name"], "openshift") || hasPrefix(resource["k8s.namespace.name"], "kube") || resource["k8s.namespace.name"] == "default"`))
 
 			// the application branch is the fallback for ordinary namespaces
 			app := byID["add_log_type_app"]

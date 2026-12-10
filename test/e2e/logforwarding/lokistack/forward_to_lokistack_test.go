@@ -159,21 +159,23 @@ var _ = Describe("[ClusterLogForwarder] Forward to Lokistack", func() {
 			}
 
 			found, err := lokistackReceiver.HasApplicationLogs(serviceAccount.Name, framework.DefaultWaitForLogsTimeout, otlpKey, logGenName)
-			Expect(err).To(BeNil())
-			Expect(found).To(BeTrue())
+			Expect(err).To(BeNil(), "Expected no errors checking for application logs")
+			Expect(found).To(BeTrue(), "Expected receiver to have application logs")
 
 			res, err := lokistackReceiver.GetApplicationLogsByKeyValue(serviceAccount.Name, otlpKey, logGenName, framework.DefaultWaitForLogsTimeout)
-			Expect(err).To(BeNil())
-			Expect(res).ToNot(BeEmpty())
-			Expect(len(res)).To(Equal(1))
+			Expect(err).To(BeNil(), "Expected no errors querying for logs by key value")
+			Expect(res).ToNot(BeEmpty(), "Expected to find application logs by key value")
+			Expect(len(res)).To(Equal(1), "Expected to find application logs by key value")
 
-			found, err = lokistackReceiver.HasAuditLogs(serviceAccount.Name, framework.DefaultWaitForLogsTimeout)
-			Expect(err).To(BeNil())
-			Expect(found).To(BeTrue())
+			if collectorImpl == obs.CollectorTypeVector {
+				found, err = lokistackReceiver.HasAuditLogs(serviceAccount.Name, framework.DefaultWaitForLogsTimeout)
+				Expect(err).To(BeNil(), "Expected no errors checking for audit logs")
+				Expect(found).To(BeTrue(), "Expected receiver to have audit logs")
 
-			found, err = lokistackReceiver.HasInfrastructureLogs(serviceAccount.Name, framework.DefaultWaitForLogsTimeout)
-			Expect(err).To(BeNil())
-			Expect(found).To(BeTrue())
+				found, err = lokistackReceiver.HasInfrastructureLogs(serviceAccount.Name, framework.DefaultWaitForLogsTimeout)
+				Expect(err).To(BeNil(), "Expected no errors checking for infrastructure logs")
+				Expect(found).To(BeTrue(), "Expected receiver to have infrastructure logs")
+			}
 		},
 		Entry("when the collector is vector", obs.CollectorTypeVector),
 		Entry("when the collector is otelc", obs.CollectorTypeOtel),

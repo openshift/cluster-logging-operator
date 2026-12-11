@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
@@ -103,6 +104,7 @@ func PruneMetadataReaderRBAC(k8sClient client.Client, reader client.Reader, forw
 	if err := reader.List(context.TODO(), bindings); err != nil {
 		return err
 	}
+	var errs []error
 	for _, binding := range bindings.Items {
 		if binding.RoleRef.Kind != "ClusterRole" || binding.RoleRef.Name != metadataReaderClusterRoleName {
 			continue
@@ -110,11 +112,14 @@ func PruneMetadataReaderRBAC(k8sClient client.Client, reader client.Reader, forw
 		if !bindsPrunableServiceAccount(binding, namespace, needed) {
 			continue
 		}
+		// Attempt every prunable binding rather than stopping at the first failure, so one
+		// binding's deletion error does not leave unrelated orphaned bindings behind until the
+		// next reconcile.
 		if err := reconcile.DeleteClusterRoleBinding(k8sClient, binding.Name); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func bindsPrunableServiceAccount(binding rbacv1.ClusterRoleBinding, namespace string, needed set.Set[string]) bool {
@@ -123,8 +128,10 @@ func bindsPrunableServiceAccount(binding rbacv1.ClusterRoleBinding, namespace st
 			continue
 		}
 		// The LogFileMetricExporter maintains its own binding through these same helpers and is
-		// not driven by any ClusterLogForwarder, so it must never be pruned here.
-		if subject.Name == constants.LogfilesmetricexporterName || needed.Has(subject.Name) {
+		// not driven by any ClusterLogForwarder, so it must never be pruned here. Its namespace
+		// must also match: a tenant forwarder could otherwise use the same account name in its
+		// own namespace to make its binding permanently unprunable.
+		if (subject.Name == constants.LogfilesmetricexporterName && subject.Namespace == constants.OpenshiftNS) || needed.Has(subject.Name) {
 			continue
 		}
 		return true

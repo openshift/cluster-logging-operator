@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 var _ = Describe("NewMetaDataReaderClusterRoleBinding", func() {
@@ -173,12 +175,70 @@ var _ = Describe("PruneMetadataReaderRBAC", func() {
 	})
 
 	It("should not prune the LogFileMetricExporter binding, which no forwarder drives", func() {
-		lfme := auth.NewMetaDataReaderClusterRoleBinding(namespace, constants.LogfilesmetricexporterName)
-		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(lfme, receiver).Build()
+		lfme := auth.NewMetaDataReaderClusterRoleBinding(constants.OpenshiftNS, constants.LogfilesmetricexporterName)
+		// A forwarder actually in openshift-logging is required: pruning only ever considers
+		// bindings whose subject is in the forwarder's own namespace.
+		operatorNSForwarder := newForwarder("receiver-only", obs.ClusterLogForwarderSpec{
+			Inputs: []obs.InputSpec{
+				{Name: "r", Type: obs.InputTypeReceiver, Receiver: &obs.ReceiverSpec{Type: obs.ReceiverTypeSyslog}},
+			},
+		})
+		operatorNSForwarder.Namespace = constants.OpenshiftNS
+		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(lfme, operatorNSForwarder).Build()
 
-		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, receiver)).To(Succeed())
+		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, operatorNSForwarder)).To(Succeed())
 
 		Expect(k8sClient.Get(context.TODO(), types.NamespacedName{Name: lfme.Name}, &rbacv1.ClusterRoleBinding{})).To(Succeed())
+	})
+
+	It("should prune a tenant forwarder's binding even when its service account is also named logfilesmetricexporter", func() {
+		// The LFME exemption must check namespace, not just name - otherwise a tenant could pick
+		// this exact, publicly known account name in their own namespace to make the binding
+		// permanently unprunable.
+		tenantLFMELookalike := newForwarder("receiver-only", obs.ClusterLogForwarderSpec{
+			Inputs: []obs.InputSpec{
+				{Name: "r", Type: obs.InputTypeReceiver, Receiver: &obs.ReceiverSpec{Type: obs.ReceiverTypeSyslog}},
+			},
+		})
+		tenantLFMELookalike.Spec.ServiceAccount = obs.ServiceAccount{Name: constants.LogfilesmetricexporterName}
+		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(
+			auth.NewMetaDataReaderClusterRoleBinding(namespace, constants.LogfilesmetricexporterName),
+			tenantLFMELookalike,
+		).Build()
+
+		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, tenantLFMELookalike)).To(Succeed())
+
+		tenantKey := types.NamespacedName{Name: fmt.Sprintf("metadata-reader-%s-%s", namespace, constants.LogfilesmetricexporterName)}
+		Expect(apierrors.IsNotFound(k8sClient.Get(context.TODO(), tenantKey, &rbacv1.ClusterRoleBinding{}))).To(BeTrue(),
+			"Exp. the tenant namespace binding to be pruned despite sharing the LFME account name")
+	})
+
+	It("should attempt every prunable binding even when one deletion fails", func() {
+		otherSAForwarder := newForwarder("other-sa-forwarder", obs.ClusterLogForwarderSpec{
+			Inputs: []obs.InputSpec{
+				{Name: "r", Type: obs.InputTypeReceiver, Receiver: &obs.ReceiverSpec{Type: obs.ReceiverTypeSyslog}},
+			},
+		})
+		otherSAForwarder.Spec.ServiceAccount = obs.ServiceAccount{Name: "other-sa"}
+		failingBinding := auth.NewMetaDataReaderClusterRoleBinding(namespace, "other-sa")
+		prunable := auth.NewMetaDataReaderClusterRoleBinding(namespace, sa)
+		base := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(receiver, otherSAForwarder, failingBinding, prunable).Build()
+
+		boom := errors.New("boom")
+		failingClient := interceptor.NewClient(base, interceptor.Funcs{
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if obj.GetName() == failingBinding.Name {
+					return boom
+				}
+				return c.Delete(ctx, obj, opts...)
+			},
+		})
+
+		err := auth.PruneMetadataReaderRBAC(failingClient, failingClient, receiver)
+		Expect(err).To(MatchError(boom))
+
+		Expect(apierrors.IsNotFound(failingClient.Get(context.TODO(), types.NamespacedName{Name: prunable.Name}, &rbacv1.ClusterRoleBinding{}))).To(BeTrue(),
+			"Exp. the unrelated prunable binding to still be removed despite the other deletion failing")
 	})
 
 	It("should remove the shared binding when the other forwarder uses a different service account", func() {

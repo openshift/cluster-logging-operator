@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"sort"
+
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	internalcontext "github.com/openshift/cluster-logging-operator/internal/api/context"
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
@@ -149,15 +151,23 @@ func otelcConfigMapMountCollisions(context internalcontext.ForwarderContext) map
 	}
 
 	// the message accounting for every conflicting reference is attached to
-	// every output mounting the contested directory
+	// every output mounting the contested directory. The directories are
+	// processed in sorted order, so an output colliding in several
+	// directories carries its messages in a stable order across reconciles
+	// and its status condition does not flap on map iteration randomness
+	contested := make([]string, 0, len(directories))
 	for directory, references := range directories {
 		distinctConfigMaps := map[string]bool{}
 		for _, ref := range references {
 			distinctConfigMaps[ref.configMap] = true
 		}
-		if len(distinctConfigMaps) < 2 {
-			continue
+		if len(distinctConfigMaps) > 1 {
+			contested = append(contested, directory)
 		}
+	}
+	sort.Strings(contested)
+	for _, directory := range contested {
+		references := directories[directory]
 		conflicting := make([]string, 0, len(references))
 		for _, ref := range references {
 			conflicting = append(conflicting, fmt.Sprintf("%q (output %q)", ref.configMap, ref.output))

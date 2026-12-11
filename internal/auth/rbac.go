@@ -82,21 +82,21 @@ func ReconcileSCCRBAC(k8sClient client.Client, rbacName, saNamespace, saName str
 // PruneMetadataReaderRBAC removes metadata-reader ClusterRoleBindings for service accounts in the
 // namespace that no forwarder needs any more. Garbage collection cannot reclaim them because a
 // namespaced owner cannot own a cluster-scoped object, so this covers every way a binding is
-// orphaned: a forwarder losing its host-reading inputs, a change to spec.serviceAccount.name, and
-// forwarder deletion (CVE-2026-133354 / LOG-10804).
+// orphaned: a forwarder losing its container-source inputs, a change to spec.serviceAccount.name,
+// and forwarder deletion (CVE-2026-133354 / LOG-10804).
 //
 // Bindings are matched by their subject rather than their name. The name
 // metadata-reader-<namespace>-<sa> is ambiguous: namespace "foo" with account "bar-baz" and
 // namespace "foo-bar" with account "baz" both produce metadata-reader-foo-bar-baz.
 func PruneMetadataReaderRBAC(k8sClient client.Client, reader client.Reader, forwarder *obs.ClusterLogForwarder) error {
 	namespace := forwarder.Namespace
-	needed, err := serviceAccountsNeedingHostAccess(k8sClient, namespace, forwarder.Name)
+	needed, err := serviceAccountsNeedingMetadataReader(k8sClient, namespace, forwarder.Name)
 	if err != nil {
 		return err
 	}
 	// Decide the reconciled forwarder's own contribution from the object we were handed. A cached
 	// list may not show it yet, or may still show it without its deletion timestamp.
-	if forwarder.DeletionTimestamp == nil && specNeedsHostAccess(forwarder.Spec) {
+	if forwarder.DeletionTimestamp == nil && specNeedsMetadataReader(forwarder.Spec) {
 		needed.Insert(forwarder.Spec.ServiceAccount.Name)
 	}
 
@@ -139,11 +139,11 @@ func bindsPrunableServiceAccount(binding rbacv1.ClusterRoleBinding, namespace st
 	return false
 }
 
-// serviceAccountsNeedingHostAccess returns the service accounts referenced by a host-reading
-// forwarder in the namespace, ignoring the one named by exclude. Forwarders being deleted are
-// skipped: without that, removing two at once leaves each seeing the other and neither releasing
-// the binding they share.
-func serviceAccountsNeedingHostAccess(k8sClient client.Client, namespace, exclude string) (set.Set[string], error) {
+// serviceAccountsNeedingMetadataReader returns the service accounts referenced by a forwarder in
+// the namespace that reads container-source logs, ignoring the one named by exclude. Forwarders
+// being deleted are skipped: without that, removing two at once leaves each seeing the other and
+// neither releasing the binding they share.
+func serviceAccountsNeedingMetadataReader(k8sClient client.Client, namespace, exclude string) (set.Set[string], error) {
 	forwarders := &obs.ClusterLogForwarderList{}
 	if err := k8sClient.List(context.TODO(), forwarders, client.InNamespace(namespace)); err != nil {
 		return nil, err
@@ -153,24 +153,27 @@ func serviceAccountsNeedingHostAccess(k8sClient client.Client, namespace, exclud
 		if forwarder.Name == exclude || forwarder.DeletionTimestamp != nil {
 			continue
 		}
-		if specNeedsHostAccess(forwarder.Spec) {
+		if specNeedsMetadataReader(forwarder.Spec) {
 			names.Insert(forwarder.Spec.ServiceAccount.Name)
 		}
 	}
 	return names, nil
 }
 
-// specNeedsHostAccess reports whether a spec requires host access. It operates on a raw spec as
-// stored in the API, where a pipeline may reference a reserved input name without a matching
-// spec.inputs entry, since those are only materialized later by initialize.MigrateInputs.
-func specNeedsHostAccess(spec obs.ClusterLogForwarderSpec) bool {
-	if internalobs.Inputs(spec.Inputs).NeedsHostAccess() {
+// specNeedsMetadataReader reports whether a spec has container-source inputs (application, or
+// infrastructure with its default or explicit container source). Vector's kubernetes_logs source,
+// used only for those inputs, is the sole consumer of the metadata-reader ClusterRole - journal
+// and audit sources are plain host files with no live pod/namespace lookup. This operates on a raw
+// spec as stored in the API, where a pipeline may reference a reserved input name without a
+// matching spec.inputs entry, since those are only materialized later by initialize.MigrateInputs.
+func specNeedsMetadataReader(spec obs.ClusterLogForwarderSpec) bool {
+	if internalobs.Inputs(spec.Inputs).HasContainerSource() {
 		return true
 	}
 	for _, pipeline := range spec.Pipelines {
 		for _, ref := range pipeline.InputRefs {
 			switch ref {
-			case string(obs.InputTypeApplication), string(obs.InputTypeInfrastructure), string(obs.InputTypeAudit):
+			case obs.InputTypeApplication.String(), obs.InputTypeInfrastructure.String():
 				return true
 			}
 		}

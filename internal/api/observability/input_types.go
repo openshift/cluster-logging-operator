@@ -189,13 +189,6 @@ func (inputs Inputs) HasReceiverSource() bool {
 	return false
 }
 
-// NeedsHostAccess is true when the collector reads logs from the node, and so needs the
-// cluster-wide metadata-reader grant to enrich them. Receiver inputs arrive over the network
-// already formed and need no such access.
-func (inputs Inputs) NeedsHostAccess() bool {
-	return inputs.HasContainerSource() || inputs.HasJournalSource() || inputs.HasAnyAuditSource()
-}
-
 type InfrastructureSources []obs.InfrastructureSource
 
 func (infraSources InfrastructureSources) AsStrings() (result []string) {

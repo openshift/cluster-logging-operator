@@ -6,6 +6,7 @@ import (
 	"time"
 
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
+	"github.com/openshift/cluster-logging-operator/internal/auth"
 	"github.com/openshift/cluster-logging-operator/internal/controller/observability"
 	"github.com/openshift/cluster-logging-operator/internal/factory"
 	"github.com/openshift/cluster-logging-operator/internal/runtime"
@@ -200,7 +201,7 @@ var _ = Describe("Reconciling the Collector", func() {
 				clf.Spec = obs.ClusterLogForwarderSpec{
 					Inputs: []obs.InputSpec{
 						{
-							Name:        string(obs.InputTypeApplication),
+							Name:        obs.InputTypeApplication.String(),
 							Type:        obs.InputTypeApplication,
 							Application: &obs.Application{},
 						},
@@ -292,22 +293,22 @@ var _ = Describe("Reconciling the Collector", func() {
 			hostReadingForwarder := forwarder.DeepCopy()
 			hostReadingForwarder.Spec.Inputs = []obs.InputSpec{
 				{
-					Name:        string(obs.InputTypeApplication),
+					Name:        obs.InputTypeApplication.String(),
 					Type:        obs.InputTypeApplication,
 					Application: &obs.Application{},
 				},
 			}
 			reconcileCollector(hostReadingForwarder)
 
-			crbKey := types.NamespacedName{Name: fmt.Sprintf("metadata-reader-%s-%s", namespaceName, saName)}
+			crbKey := types.NamespacedName{Name: auth.NewMetaDataReaderClusterRoleBinding(namespaceName, saName).Name}
 			crb := &rbacv1.ClusterRoleBinding{}
 			Expect(client.Get(context.TODO(), crbKey, crb)).Should(Succeed(), "Exp. metadata-reader ClusterRoleBinding to be created for a forwarder with host-reading inputs")
 
-			sccRoleKey := types.NamespacedName{Name: fmt.Sprintf("%s-%s-scc", clfName, saName), Namespace: namespaceName}
+			sccRoleKey := types.NamespacedName{Name: auth.NewServiceAccountSCCRole(namespaceName, clfName, saName, metav1.OwnerReference{}).Name, Namespace: namespaceName}
 			role := &rbacv1.Role{}
 			Expect(client.Get(context.TODO(), sccRoleKey, role)).Should(Succeed(), "Exp. SCC role to be created for a forwarder with host-reading inputs")
 
-			sccRoleBindingKey := types.NamespacedName{Name: fmt.Sprintf("%s-scc", clfName), Namespace: namespaceName}
+			sccRoleBindingKey := types.NamespacedName{Name: auth.NewServiceAccountSCCRoleBinding(namespaceName, clfName, saName, metav1.OwnerReference{}).Name, Namespace: namespaceName}
 			roleBinding := &rbacv1.RoleBinding{}
 			Expect(client.Get(context.TODO(), sccRoleBindingKey, roleBinding)).Should(Succeed(), "Exp. SCC roleBinding to be created for a forwarder with host-reading inputs")
 		})
@@ -316,21 +317,50 @@ var _ = Describe("Reconciling the Collector", func() {
 			beforeEach()
 			reconcileCollector(clf)
 
-			crbKey := types.NamespacedName{Name: fmt.Sprintf("metadata-reader-%s-%s", namespaceName, saName)}
+			crbKey := types.NamespacedName{Name: auth.NewMetaDataReaderClusterRoleBinding(namespaceName, saName).Name}
 			crb := &rbacv1.ClusterRoleBinding{}
 			Expect(apierrors.IsNotFound(client.Get(context.TODO(), crbKey, crb))).To(BeTrue(), "Exp. no metadata-reader ClusterRoleBinding for a receiver-only forwarder")
 
 			// The SCC grant is still expected: every collector mounts a hostPath data dir, which
 			// only logging-scc permits, so revoking it would stop the pod being admitted.
-			sccRoleKey := types.NamespacedName{Name: fmt.Sprintf("%s-%s-scc", clfName, saName), Namespace: namespaceName}
+			sccRoleKey := types.NamespacedName{Name: auth.NewServiceAccountSCCRole(namespaceName, clfName, saName, metav1.OwnerReference{}).Name, Namespace: namespaceName}
 			Expect(client.Get(context.TODO(), sccRoleKey, &rbacv1.Role{})).Should(Succeed(), "Exp. the SCC role to still be created")
 
-			sccRoleBindingKey := types.NamespacedName{Name: fmt.Sprintf("%s-scc", clfName), Namespace: namespaceName}
+			sccRoleBindingKey := types.NamespacedName{Name: auth.NewServiceAccountSCCRoleBinding(namespaceName, clfName, saName, metav1.OwnerReference{}).Name, Namespace: namespaceName}
 			Expect(client.Get(context.TODO(), sccRoleBindingKey, &rbacv1.RoleBinding{})).Should(Succeed(), "Exp. the SCC roleBinding to still be created")
 		},
 			Entry("when deployed as a Deployment", receiverForwarder),
 			Entry("when deployed as a DaemonSet", daemonsetReceiverForwarder),
 		)
+
+		It("should not bind the cluster-wide metadata-reader ClusterRole for a forwarder with only journal and audit inputs", func() {
+			beforeEach()
+
+			// Vector's kubernetes_logs source, the only consumer of metadata-reader, is used
+			// solely for container-source inputs; journal and audit read plain host files with
+			// no live pod/namespace lookup, so neither should need this grant on its own.
+			journalAndAuditForwarder := forwarder.DeepCopy()
+			journalAndAuditForwarder.Spec.Inputs = []obs.InputSpec{
+				{
+					Name:           "infra-node",
+					Type:           obs.InputTypeInfrastructure,
+					Infrastructure: &obs.Infrastructure{Sources: []obs.InfrastructureSource{obs.InfrastructureSourceNode}},
+				},
+				{
+					Name:  "audit",
+					Type:  obs.InputTypeAudit,
+					Audit: &obs.Audit{},
+				},
+			}
+			reconcileCollector(journalAndAuditForwarder)
+
+			crbKey := types.NamespacedName{Name: auth.NewMetaDataReaderClusterRoleBinding(namespaceName, saName).Name}
+			Expect(apierrors.IsNotFound(client.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{}))).To(BeTrue(),
+				"Exp. no metadata-reader ClusterRoleBinding for a forwarder with no container-source inputs")
+
+			sccRoleKey := types.NamespacedName{Name: auth.NewServiceAccountSCCRole(namespaceName, clfName, saName, metav1.OwnerReference{}).Name, Namespace: namespaceName}
+			Expect(client.Get(context.TODO(), sccRoleKey, &rbacv1.Role{})).Should(Succeed(), "Exp. the SCC role to still be created, since journal and audit sources still mount host paths")
+		})
 
 		It("should keep the shared metadata-reader ClusterRoleBinding when another forwarder using the same service account still reads host logs", func() {
 			beforeEach()
@@ -339,7 +369,7 @@ var _ = Describe("Reconciling the Collector", func() {
 			hostReadingForwarder.Name = "host-reader"
 			hostReadingForwarder.Spec.Inputs = []obs.InputSpec{
 				{
-					Name:        string(obs.InputTypeApplication),
+					Name:        obs.InputTypeApplication.String(),
 					Type:        obs.InputTypeApplication,
 					Application: &obs.Application{},
 				},
@@ -347,7 +377,7 @@ var _ = Describe("Reconciling the Collector", func() {
 			Expect(client.Create(context.TODO(), hostReadingForwarder.DeepCopy())).Should(Succeed())
 			reconcileCollector(hostReadingForwarder)
 
-			crbKey := types.NamespacedName{Name: fmt.Sprintf("metadata-reader-%s-%s", namespaceName, saName)}
+			crbKey := types.NamespacedName{Name: auth.NewMetaDataReaderClusterRoleBinding(namespaceName, saName).Name}
 			Expect(client.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{})).Should(Succeed(), "Exp. the host-reading forwarder to create the shared ClusterRoleBinding")
 
 			// Reconciling a receiver-only forwarder that shares the service account must not

@@ -70,17 +70,19 @@ func ReconcileCollector(context internalcontext.ForwarderContext, pollInterval, 
 		return
 	}
 
-	// The cluster-wide metadata-reader grant is only needed to enrich logs read from the node.
-	// Binding it for a receiver-only forwarder would hand a tenant-named service account
-	// cluster-wide pod/namespace/node read (LOG-10804).
-	if internalobs.Inputs(context.Forwarder.Spec.Inputs).NeedsHostAccess() {
+	// The cluster-wide metadata-reader grant is only used by Vector's kubernetes_logs source to
+	// enrich container-source logs with pod/namespace metadata; journal and audit sources are
+	// plain host files with no such lookup. Binding it for a forwarder that never reads container
+	// logs (e.g. receiver-only) would hand a tenant-named service account cluster-wide
+	// pod/namespace/node read it has no use for (LOG-10804).
+	if internalobs.Inputs(context.Forwarder.Spec.Inputs).HasContainerSource() {
 		if err = auth.ReconcileMetadataReaderRBAC(context.Client, context.Forwarder.Namespace, context.Forwarder.Spec.ServiceAccount.Name); err != nil {
 			log.V(3).Error(err, "auth.ReconcileMetadataReaderRBAC")
 			return
 		}
 	}
-	// Release bindings no longer backed by a host-reading forwarder, including any left behind by
-	// a change to spec.serviceAccount.name.
+	// Release bindings no longer backed by a forwarder reading container-source logs, including
+	// any left behind by a change to spec.serviceAccount.name.
 	if err = auth.PruneMetadataReaderRBAC(context.Client, context.Reader, context.Forwarder); err != nil {
 		log.V(3).Error(err, "auth.PruneMetadataReaderRBAC")
 		return

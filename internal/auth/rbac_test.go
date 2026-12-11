@@ -3,7 +3,6 @@ package auth_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -62,7 +61,10 @@ var _ = Describe("PruneMetadataReaderRBAC", func() {
 				Spec:       spec,
 			}
 		}
-		crbKey = types.NamespacedName{Name: fmt.Sprintf("metadata-reader-%s-%s", namespace, sa)}
+		crbKeyFor = func(ns, saName string) types.NamespacedName {
+			return types.NamespacedName{Name: auth.NewMetaDataReaderClusterRoleBinding(ns, saName).Name}
+		}
+		crbKey = crbKeyFor(namespace, sa)
 	)
 
 	BeforeEach(func() {
@@ -87,9 +89,9 @@ var _ = Describe("PruneMetadataReaderRBAC", func() {
 
 		// The collector always mounts a hostPath data dir, so revoking logging-scc would stop
 		// the pod being admitted.
-		roleKey := types.NamespacedName{Name: fmt.Sprintf("%s-%s-scc", receiver.Name, sa), Namespace: namespace}
+		roleKey := types.NamespacedName{Name: auth.NewServiceAccountSCCRole(namespace, receiver.Name, sa, metav1.OwnerReference{}).Name, Namespace: namespace}
 		Expect(k8sClient.Get(context.TODO(), roleKey, &rbacv1.Role{})).To(Succeed())
-		bindingKey := types.NamespacedName{Name: fmt.Sprintf("%s-scc", receiver.Name), Namespace: namespace}
+		bindingKey := types.NamespacedName{Name: auth.NewServiceAccountSCCRoleBinding(namespace, receiver.Name, sa, metav1.OwnerReference{}).Name, Namespace: namespace}
 		Expect(k8sClient.Get(context.TODO(), bindingKey, &rbacv1.RoleBinding{})).To(Succeed())
 	})
 
@@ -117,7 +119,7 @@ var _ = Describe("PruneMetadataReaderRBAC", func() {
 		// Reserved input names are only materialized into spec.inputs by initialize.MigrateInputs,
 		// so a sibling read straight from the API may reference them only from a pipeline.
 		Entry("when the sibling references a reserved input name only from a pipeline", newForwarder("host-reader", obs.ClusterLogForwarderSpec{
-			Pipelines: []obs.PipelineSpec{{Name: "p", InputRefs: []string{string(obs.InputTypeApplication)}}},
+			Pipelines: []obs.PipelineSpec{{Name: "p", InputRefs: []string{obs.InputTypeApplication.String()}}},
 		})),
 	)
 
@@ -153,11 +155,11 @@ var _ = Describe("PruneMetadataReaderRBAC", func() {
 
 		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, renamed)).To(Succeed())
 
-		staleKey := types.NamespacedName{Name: fmt.Sprintf("metadata-reader-%s-%s", namespace, "sa-a")}
+		staleKey := crbKeyFor(namespace, "sa-a")
 		Expect(apierrors.IsNotFound(k8sClient.Get(context.TODO(), staleKey, &rbacv1.ClusterRoleBinding{}))).To(BeTrue(),
 			"Exp. the binding for the previous service account to be pruned")
 
-		currentKey := types.NamespacedName{Name: fmt.Sprintf("metadata-reader-%s-%s", namespace, "sa-b")}
+		currentKey := crbKeyFor(namespace, "sa-b")
 		Expect(k8sClient.Get(context.TODO(), currentKey, &rbacv1.ClusterRoleBinding{})).To(Succeed(),
 			"Exp. the binding for the current service account to survive")
 	})
@@ -208,7 +210,7 @@ var _ = Describe("PruneMetadataReaderRBAC", func() {
 
 		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, tenantLFMELookalike)).To(Succeed())
 
-		tenantKey := types.NamespacedName{Name: fmt.Sprintf("metadata-reader-%s-%s", namespace, constants.LogfilesmetricexporterName)}
+		tenantKey := crbKeyFor(namespace, constants.LogfilesmetricexporterName)
 		Expect(apierrors.IsNotFound(k8sClient.Get(context.TODO(), tenantKey, &rbacv1.ClusterRoleBinding{}))).To(BeTrue(),
 			"Exp. the tenant namespace binding to be pruned despite sharing the LFME account name")
 	})

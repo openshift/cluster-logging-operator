@@ -1081,6 +1081,15 @@ spec:
                       type: object
                     nullable: true
                     type: array
+                  type:
+                    description: |-
+                      Type selects the collector implementation. Defaults to vector when
+                      unset; otel deploys the OpenTelemetry Collector (tech preview).
+                    enum:
+                    - vector
+                    - otel
+                    nullable: true
+                    type: string
                 type: object
               filters:
                 description: |-

@@ -83,6 +83,19 @@ func FetchAPIServerTlsProfile(k8client client.Client) (*configv1.TLSSecurityProf
 	return apiServer.Spec.TLSSecurityProfile, nil
 }
 
+// OpenSSLToIANAName converts a cipher suite name from the OpenSSL form the
+// OpenShift TLS security profiles use (e.g. ECDHE-RSA-CHACHA20-POLY1305)
+// to its IANA form (e.g. TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256),
+// matching the Go crypto/tls CipherSuite.Name values. A name without a
+// mapping passes through unchanged: TLS 1.3 suite names are spelled the
+// same in both forms
+func OpenSSLToIANAName(name string) string {
+	if ianaName, found := openSSLToIANACiphersMap[name]; found {
+		return ianaName
+	}
+	return name
+}
+
 // TLSCiphers returns the TLS ciphers for the TLS security profile.
 // Insecure cipher suites are filtered out (CWE-327): only AEAD ciphers (AES-GCM, ChaCha20-Poly1305)
 // with ECDHE key exchange are accepted. OpenSSL-named ciphers from OpenShift profiles are validated

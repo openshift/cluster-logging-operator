@@ -1,35 +1,45 @@
 package otlp
 
-import "sort"
+import (
+	"sort"
 
+	"github.com/openshift/cluster-logging-operator/internal/generator/impl/otelc/api/receivers/operators"
+)
+
+// The data model attribute names reference the constants of the otelc api
+// operators package, the single source of truth shared with the config
+// generation, so the tests cannot drift from what the generator emits
 const (
 	// (DEPRECATED) Common Resource attributes
-	LogSource               = "log_source"
-	LogType                 = "log_type"
-	KubernetesContainerName = "kubernetes.container_name"
-	KubernetesHost          = "kubernetes.host"
-	KubernetesPodName       = "kubernetes.pod_name"
-	KubernetesNamespaceName = "kubernetes.namespace_name"
-	OpenshiftClusterID      = "openshift.cluster_id"
+	LogSource               = operators.AttrLogSource
+	LogType                 = operators.AttrLogType
+	KubernetesContainerName = operators.AttrKubernetesContainer
+	KubernetesHost          = operators.AttrKubernetesHost
+	KubernetesPodName       = operators.AttrKubernetesPodName
+	KubernetesNamespaceName = operators.AttrKubernetesNamespace
+	OpenshiftClusterID      = operators.AttrOpenshiftClusterID
 	Level                   = "level"
 
 	// Common Resource attributes
-	OpenshiftClusterUID  = "openshift.cluster.uid"
-	OpenshiftLogSource   = "openshift.log.source"
-	OpenshiftLogType     = "openshift.log.type"
+	OpenshiftClusterUID  = operators.AttrOpenshiftClusterUID
+	OpenshiftLogSource   = operators.AttrOpenshiftLogSource
+	OpenshiftLogType     = operators.AttrOpenshiftLogType
 	OpenshiftLabelPrefix = "openshift.label."
 
 	// Common to container, node(journal), auditd
-	K8sNodeName = "k8s.node.name"
+	K8sNodeName = operators.AttrK8sNodeName
 
 	// Container Resource Attributes
-	K8sNamespaceName = "k8s.namespace.name"
-	K8sContainerName = "k8s.container.name"
-	K8sPodName       = "k8s.pod.name"
-	K8sPodID         = "k8s.pod.uid"
+	K8sNamespaceName = operators.AttrK8sNamespaceName
+	K8sContainerName = operators.AttrK8sContainerName
+	K8sPodName       = operators.AttrK8sPodName
+	K8sPodID         = operators.AttrK8sPodUID
 
 	// Container LogRecord Resource Attributes
 	LogIOStream = "log.iostream"
+
+	// Container Resource Attribute for the container restart count
+	K8sContainerRestartCount = "k8s.container.restart_count"
 
 	// Journal Resource Attributes
 	ProcessExeName     = "process.executable.name"

@@ -14,6 +14,7 @@ import (
 	configv1 "github.com/openshift/api/config/v1"
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
+	"github.com/openshift/cluster-logging-operator/internal/collector/otelc"
 	"github.com/openshift/cluster-logging-operator/internal/collector/vector"
 	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/internal/factory"
@@ -28,32 +29,18 @@ const (
 
 	defaultAudience                            = "openshift"
 	clusterLoggingPriorityClassName            = "system-node-critical"
-	metricsVolumeName                          = "metrics"
-	metricsVolumePath                          = "/etc/collector/metrics"
 	saTokenVolumeName                          = "sa-token"
 	saTokenExpirationSecs                      = 3600 //1 hour
 	defaultTerminationGracePeriodSeconds int64 = 10
-	sourcePodsName                             = "varlogpods"
-	sourcePodsPath                             = "/var/log/pods"
-	sourceJournalName                          = "varlogjournal"
-	sourceJournalPath                          = "/var/log/journal"
-	sourceAuditdName                           = "varlogaudit"
-	sourceAuditdPath                           = "/var/log/audit"
-	sourceAuditOVNName                         = "varlogovn"
-	sourceOVNPath                              = "/var/log/ovn"
-	sourceOAuthServerName                      = "varlogoauthserver"
-	sourceOAuthServerPath                      = "/var/log/oauth-server"
-	sourceOAuthAPIServerName                   = "varlogoauthapiserver"
-	sourceOAuthAPIServerPath                   = "/var/log/oauth-apiserver"
-	sourceOpenshiftAPIServerName               = "varlogopenshiftapiserver"
-	sourceOpenshiftAPIServerPath               = "/var/log/openshift-apiserver"
-	sourceKubeAPIServerName                    = "varlogkubeapiserver"
-	sourceKubeAPIServerPath                    = "/var/log/kube-apiserver"
 	tmpVolumeName                              = "tmp"
 	tmpPath                                    = "/tmp"
 )
 
 type Visitor func(collector *v1.Container, podSpec *v1.PodSpec, resNames *factory.ForwarderResourceNames, namespace, logLevel string)
+
+// ContainerVisitor modifies the collector container with implementation
+// specific changes; it runs before NewCollectorContainer returns
+type ContainerVisitor func(collector *v1.Container)
 type CommonLabelVisitor func(o runtime.Object)
 type PodLabelVisitor func(o runtime.Object)
 
@@ -63,6 +50,7 @@ type Factory struct {
 	ClusterID              string
 	ImageName              string
 	Visit                  Visitor
+	VisitContainer         ContainerVisitor
 	Secrets                internalobs.Secrets
 	ConfigMaps             internalobs.ConfigMaps
 	ForwarderSpec          obs.ClusterLogForwarderSpec
@@ -91,6 +79,13 @@ func (f *Factory) Tolerations() []v1.Toleration {
 func (f *Factory) Affinity() *v1.Affinity {
 	return f.CollectorSpec.Affinity
 }
+
+// ConfigMapHash returns the content hash of the output configmaps the
+// collector mounts
+func (f *Factory) ConfigMapHash() string {
+	return f.ConfigMaps.Hash64a()
+}
+
 func (f *Factory) MaxUnavailable() intstr.IntOrString {
 	if f.CollectorSpec.MaxUnavailable != nil {
 		return *f.CollectorSpec.MaxUnavailable
@@ -111,25 +106,38 @@ func New(confHash, clusterID string, collectorSpec *obs.CollectorSpec, secrets i
 		ClusterID:     clusterID,
 		ConfigHash:    confHash,
 		CollectorSpec: *collectorSpec,
-		ImageName:     constants.VectorName,
-		Visit:         vector.CollectorVisitor,
 		ConfigMaps:    configMaps,
 		Secrets:       secrets,
 		ForwarderSpec: forwarderSpec,
-		CommonLabelInitializer: func(o runtime.Object) {
-			runtime.SetCommonLabels(o, constants.VectorName, resNames.ForwarderName, constants.CollectorName)
-		},
-		ResourceNames:   resNames,
-		PodLabelVisitor: vector.PodLogExcludeLabel,
-		isDaemonset:     isDaemonset,
-		annotations:     annotations,
+		ResourceNames: resNames,
+		isDaemonset:   isDaemonset,
+		annotations:   annotations,
+	}
+	// the collector type selects the implementation the factory deploys:
+	// the image, the visitors customizing the collector container with the
+	// implementation specific changes, and the pod label excluding the
+	// collector's own logs from collection
+	switch collectorSpec.Type {
+	case obs.CollectorTypeOtel:
+		factory.ImageName = constants.ComponentNameOtelc
+		factory.Visit = otelc.CollectorVisitor
+		factory.VisitContainer = otelc.ContainerVisitor
+		factory.PodLabelVisitor = otelc.PodLogExcludeLabel
+	default:
+		factory.ImageName = constants.VectorName
+		factory.Visit = vector.CollectorVisitor
+		factory.VisitContainer = vector.ContainerVisitor
+		factory.PodLabelVisitor = vector.PodLogExcludeLabel
+	}
+	factory.CommonLabelInitializer = func(o runtime.Object) {
+		runtime.SetCommonLabels(o, factory.ImageName, resNames.ForwarderName, constants.CollectorName)
 	}
 	return factory
 }
 
 func (f *Factory) NewDaemonSet(namespace, name string, trustedCABundle *v1.ConfigMap, tlsProfileSpec configv1.TLSProfileSpec) *apps.DaemonSet {
 	podSpec := f.NewPodSpec(trustedCABundle, f.ForwarderSpec, f.ClusterID, tlsProfileSpec, namespace)
-	ds := factory.NewDaemonSet(namespace, name, name, constants.CollectorName, constants.VectorName, f.MaxUnavailable(), *podSpec, f.CommonLabelInitializer, f.PodLabelVisitor)
+	ds := factory.NewDaemonSet(namespace, name, name, constants.CollectorName, f.ImageName, f.MaxUnavailable(), *podSpec, f.CommonLabelInitializer, f.PodLabelVisitor)
 	ds.Spec.Template.Annotations[constants.AnnotationSecretHash] = f.Secrets.Hash64a()
 	ds.Spec.Template.Annotations[constants.AnnotationConfigMapHash] = f.ConfigMaps.Hash64a()
 	return ds
@@ -137,7 +145,7 @@ func (f *Factory) NewDaemonSet(namespace, name string, trustedCABundle *v1.Confi
 
 func (f *Factory) NewDeployment(namespace, name string, trustedCABundle *v1.ConfigMap, tlsProfileSpec configv1.TLSProfileSpec) *apps.Deployment {
 	podSpec := f.NewPodSpec(trustedCABundle, f.ForwarderSpec, f.ClusterID, tlsProfileSpec, namespace)
-	dpl := factory.NewDeployment(namespace, name, constants.CollectorName, constants.VectorName, 2, *podSpec, f.CommonLabelInitializer, f.PodLabelVisitor)
+	dpl := factory.NewDeployment(namespace, name, constants.CollectorName, f.ImageName, 2, *podSpec, f.CommonLabelInitializer, f.PodLabelVisitor)
 	dpl.Spec.Template.Annotations[constants.AnnotationSecretHash] = f.Secrets.Hash64a()
 	dpl.Spec.Template.Annotations[constants.AnnotationConfigMapHash] = f.ConfigMaps.Hash64a()
 	return dpl
@@ -161,43 +169,14 @@ func (f *Factory) NewPodSpec(trustedCABundle *v1.ConfigMap, spec obs.ClusterLogF
 		Affinity:                      f.Affinity(),
 
 		Volumes: []v1.Volume{
-			{Name: metricsVolumeName, VolumeSource: v1.VolumeSource{Secret: &v1.SecretVolumeSource{SecretName: f.ResourceNames.SecretMetrics}}},
 			{Name: tmpVolumeName, VolumeSource: v1.VolumeSource{EmptyDir: &v1.EmptyDirVolumeSource{Medium: v1.StorageMediumMemory}}},
 		},
 	}
 
 	if f.isDaemonset {
-		inputs := internalobs.Inputs(spec.Inputs)
-		if inputs.HasContainerSource() {
+		for _, source := range common.LogSourceVolumes(spec.Inputs) {
 			podSpec.Volumes = append(podSpec.Volumes,
-				v1.Volume{Name: sourcePodsName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourcePodsPath}}},
-			)
-		}
-		if inputs.HasJournalSource() {
-			podSpec.Volumes = append(podSpec.Volumes,
-				v1.Volume{Name: sourceJournalName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceJournalPath}}},
-			)
-		}
-		if inputs.HasAuditSource(obs.AuditSourceAuditd) {
-			podSpec.Volumes = append(podSpec.Volumes,
-				v1.Volume{Name: sourceAuditdName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceAuditdPath}}},
-			)
-		}
-		if inputs.HasAuditSource(obs.AuditSourceKube) {
-			podSpec.Volumes = append(podSpec.Volumes,
-				v1.Volume{Name: sourceKubeAPIServerName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceKubeAPIServerPath}}},
-			)
-		}
-		if inputs.HasAuditSource(obs.AuditSourceOpenShift) {
-			podSpec.Volumes = append(podSpec.Volumes,
-				v1.Volume{Name: sourceOpenshiftAPIServerName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceOpenshiftAPIServerPath}}},
-				v1.Volume{Name: sourceOAuthServerName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceOAuthServerPath}}},
-				v1.Volume{Name: sourceOAuthAPIServerName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceOAuthAPIServerPath}}},
-			)
-		}
-		if inputs.HasAuditSource(obs.AuditSourceOVN) {
-			podSpec.Volumes = append(podSpec.Volumes,
-				v1.Volume{Name: sourceAuditOVNName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourceOVNPath}}},
+				v1.Volume{Name: source.Name, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: source.Path}}},
 			)
 		}
 	}
@@ -225,49 +204,22 @@ func (f *Factory) NewPodSpec(trustedCABundle *v1.ConfigMap, spec obs.ClusterLogF
 func (f *Factory) NewCollectorContainer(inputs internalobs.Inputs, outputs internalobs.Outputs, secretVolumes, configmapVolumes []string, clusterID string) *v1.Container {
 	collector := runtime.NewContainer(constants.CollectorName, utils.GetComponentImage(f.ImageName), v1.PullIfNotPresent, f.CollectorSpec.Resources)
 	collector.TerminationMessagePolicy = v1.TerminationMessageFallbackToLogsOnError
-	collector.Ports = []v1.ContainerPort{
-		{
-			Name:          constants.MetricsPortName,
-			ContainerPort: constants.MetricsPort,
-			Protocol:      v1.ProtocolTCP,
-		},
-	}
+	// the env vars common to every collector implementation; the ports,
+	// implementation specific env vars, and volume mounts beyond the common
+	// ones are added by the container visitor
 	collector.Env = []v1.EnvVar{
 		{Name: "COLLECTOR_CONF_HASH", Value: f.ConfigHash},
-		{Name: "K8S_NODE_NAME", ValueFrom: &v1.EnvVarSource{FieldRef: &v1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "spec.nodeName"}}},
-		{Name: "NODE_IPV4", ValueFrom: &v1.EnvVarSource{FieldRef: &v1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "status.hostIP"}}},
 		{Name: "OPENSHIFT_CLUSTER_ID", Value: clusterID},
-		{Name: "POD_IP", ValueFrom: &v1.EnvVarSource{FieldRef: &v1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "status.podIP"}}},
-		{Name: "POD_IPS", ValueFrom: &v1.EnvVarSource{FieldRef: &v1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "status.podIPs"}}},
-		{Name: "VECTOR_RAISE_FD_LIMIT", Value: "true"},
 	}
 	collector.Env = append(collector.Env, utils.GetProxyEnvVars()...)
 
 	collector.VolumeMounts = []v1.VolumeMount{
-		{Name: metricsVolumeName, ReadOnly: true, MountPath: metricsVolumePath},
 		{Name: tmpVolumeName, MountPath: tmpPath},
 	}
 
 	if f.isDaemonset {
-		if inputs.HasContainerSource() {
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourcePodsName, ReadOnly: true, MountPath: sourcePodsPath})
-		}
-		if inputs.HasJournalSource() {
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceJournalName, ReadOnly: true, MountPath: sourceJournalPath})
-		}
-		if inputs.HasAuditSource(obs.AuditSourceAuditd) {
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceAuditdName, ReadOnly: true, MountPath: sourceAuditdPath})
-		}
-		if inputs.HasAuditSource(obs.AuditSourceKube) {
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceKubeAPIServerName, ReadOnly: true, MountPath: sourceKubeAPIServerPath})
-		}
-		if inputs.HasAuditSource(obs.AuditSourceOpenShift) {
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceOpenshiftAPIServerName, ReadOnly: true, MountPath: sourceOpenshiftAPIServerPath})
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceOAuthServerName, ReadOnly: true, MountPath: sourceOAuthServerPath})
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceOAuthAPIServerName, ReadOnly: true, MountPath: sourceOAuthAPIServerPath})
-		}
-		if inputs.HasAuditSource(obs.AuditSourceOVN) {
-			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: sourceAuditOVNName, ReadOnly: true, MountPath: sourceOVNPath})
+		for _, source := range common.LogSourceVolumes(inputs) {
+			collector.VolumeMounts = append(collector.VolumeMounts, v1.VolumeMount{Name: source.Name, ReadOnly: true, MountPath: source.Path})
 		}
 		AddSecurityContextTo(collector)
 	}
@@ -282,6 +234,11 @@ func (f *Factory) NewCollectorContainer(inputs internalobs.Inputs, outputs inter
 			// projected sa tokens are created in their own 'token' directory at this path
 			return constants.ServiceAccountSecretPath
 		})
+	}
+
+	// apply the implementation specific changes before returning
+	if f.VisitContainer != nil {
+		f.VisitContainer(collector)
 	}
 
 	return collector

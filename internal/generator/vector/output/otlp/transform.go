@@ -162,7 +162,7 @@ o = {
   "logRecords": r
 }
 `
-	// The Minimum Viable Product (MVP) labels
+	// The (M)inimum (V)iable (P)roduct Labels (MVP)
 	BackwardCompatBaseResourceAttributes = `
 # Append backward compatibility attributes
 resource.attributes = append( resource.attributes,

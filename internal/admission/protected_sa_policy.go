@@ -28,6 +28,23 @@ const (
 
 	protectedSAPodCreatorsKey      = "podCreators"
 	protectedSAWorkloadCreatorsKey = "workloadCreators"
+
+	// protectedSAOtelcCreatorsKey holds the identity of the OpenTelemetry
+	// operator controller, permitted to create workloads using a protected
+	// ServiceAccount only when the workload is owned by an OpenTelemetryCollector
+	// deployed by an authorized ClusterLogForwarder
+	protectedSAOtelcCreatorsKey = "otelcCreators"
+
+	// otelOperatorNamespace is the documented install namespace of the Red
+	// Hat build of the OpenTelemetry operator. Only the operator installed
+	// there is admitted to create workloads using a protected
+	// ServiceAccount: creating the namespace or installing into it requires
+	// cluster-admin rights, so the admitted identity is admin-vetted.
+	// Installs in other namespaces (e.g. openshift-operators or a custom
+	// namespace, which the operator's AllNamespaces install mode permits)
+	// are not admitted
+	otelOperatorNamespace  = "openshift-opentelemetry-operator"
+	otelOperatorController = "opentelemetry-operator-controller-manager"
 )
 
 // podControllers lists kube-system controllers that create Pods from
@@ -134,15 +151,31 @@ func ReconcileProtectedSAPolicies(ctx context.Context, k8sClient client.Client, 
 	return nil
 }
 
-func setCreatorKeys(data map[string]string, operatorNS string) {
+func setCreatorKeys(data map[string]string, operatorNS string, otelOperatorUsers []string) {
 	data[protectedSAPodCreatorsKey] = podCreatorsValue
 	data[protectedSAWorkloadCreatorsKey] = operatorServiceAccountUser(operatorNS) + "," + workloadCreatorsTemplate
+	data[protectedSAOtelcCreatorsKey] = strings.Join(otelOperatorUsers, ",")
+}
+
+// otelOperatorControllerUsers returns the service account identity of the
+// OpenTelemetry operator controller installed in the documented namespace
+// (see otelOperatorNamespace). The VAP still requires a matching workload
+// to be owned by an OpenTelemetryCollector CR deployed by an authorized
+// ClusterLogForwarder, so admitting the identity alone grants nothing
+func otelOperatorControllerUsers() []string {
+	return []string{
+		utils.ServiceAccountUsername(otelOperatorNamespace, otelOperatorController),
+	}
 }
 
 // SyncProtectedServiceAccounts rebuilds the param ConfigMap from the full set
 // of ClusterLogForwarders. The ConfigMap is created if it does not exist.
 func SyncProtectedServiceAccounts(ctx context.Context, k8sClient client.Client, operatorNS string) error {
 	refs, err := clusterlogforwarder.ListServiceAccounts(ctx, k8sClient)
+	if err != nil {
+		return err
+	}
+	otelcRefs, err := clusterlogforwarder.ListOtelCollectors(ctx, k8sClient)
 	if err != nil {
 		return err
 	}
@@ -153,7 +186,10 @@ func SyncProtectedServiceAccounts(ctx context.Context, k8sClient client.Client, 
 		// (saKey in params.data), not value, so empty string is sufficient.
 		data[ref.String()] = ""
 	}
-	setCreatorKeys(data, operatorNS)
+	for _, ref := range otelcRefs {
+		data[ref.String()] = ""
+	}
+	setCreatorKeys(data, operatorNS, otelOperatorControllerUsers())
 
 	cm := internalruntime.NewConfigMap(operatorNS, ProtectedSAConfigMapName, nil)
 	internalruntime.SetCommonLabels(cm, constants.ClusterLogging, ProtectedSAConfigMapName, "admission")

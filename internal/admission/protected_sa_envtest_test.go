@@ -72,7 +72,7 @@ var _ = Describe("Protected SA VAP enforcement (envtest)", Ordered, func() {
 			operatorServiceAccountUser(operatorNS))
 
 		cm := internalruntime.NewConfigMap(operatorNS, ProtectedSAConfigMapName, nil)
-		setCreatorKeys(cm.Data, operatorNS)
+		setCreatorKeys(cm.Data, operatorNS, otelOperatorControllerUsers())
 		cm.Data[clusterlogforwarder.ServiceAccountRef{Namespace: podNS, Name: collectorSA}.String()] = ""
 		Expect(adminClient.Create(ctx, cm)).To(Succeed())
 

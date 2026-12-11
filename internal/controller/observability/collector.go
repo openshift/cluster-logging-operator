@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
 	"github.com/openshift/cluster-logging-operator/internal/auth"
 	"github.com/openshift/cluster-logging-operator/internal/collector"
+	"github.com/openshift/cluster-logging-operator/internal/collector/otelc"
 	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/internal/factory"
 	forwardergenerator "github.com/openshift/cluster-logging-operator/internal/generator/forwarder"
@@ -25,6 +27,7 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/tls"
 	"github.com/openshift/cluster-logging-operator/internal/utils"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -99,6 +102,7 @@ func ReconcileCollector(context internalcontext.ForwarderContext, pollInterval, 
 		return err
 	}
 	log.V(3).Info("Generated collector config", "config", collectorConfig)
+
 	var collectorConfHash string
 	collectorConfHash, err = utils.CalculateMD5Hash(collectorConfig)
 	if err != nil {
@@ -118,6 +122,49 @@ func ReconcileCollector(context internalcontext.ForwarderContext, pollInterval, 
 		isDaemonSet,
 		context.Forwarder.Annotations,
 	)
+
+	// The OpenTelemetry operator owns the workload lifecycle of an otelc
+	// based collector: create the OpenTelemetryCollector CR derived from the
+	// collector factory's pod spec instead of deploying the collector
+	// directly
+	if internalobs.IsOtelc(*context.Forwarder) {
+		// Gracefully fail when the OpenTelemetryCollector custom resource
+		// definition is not served (the OpenTelemetry operator is not
+		// installed): record it on the forwarder's status and return early
+		// without attempting to deploy anything. Other request failures are
+		// not a missing operator: propagate them without changing the
+		// forwarder's validity
+		if err := otelc.CRDAvailable(context.Client); err != nil {
+			if !errors.Is(err, otelc.ErrCRDNotServed) {
+				return err
+			}
+			message := "the OpenTelemetry collector requires the OpenTelemetry operator, which does not appear to be installed: " + err.Error()
+			internalobs.SetCondition(&context.Forwarder.Status.Conditions, internalobs.NewCondition(
+				obs.ConditionTypeValid, metav1.ConditionFalse, obs.ReasonOpenTelemetryOperatorMissing, message))
+			log.Error(err, "the OpenTelemetryCollector resource is not served; the OpenTelemetry operator is required for an otelc collector")
+			return errors.New(message)
+		}
+
+		tlsProfile, _ := tls.FetchAPIServerTlsProfile(context.Client)
+		desired, err := otelc.NewOpenTelemetryCollector(
+			collectorFactory,
+			*context.Forwarder,
+			resourceNames.CommonName,
+			collectorConfig,
+			context.ClusterID,
+			trustedCABundle,
+			tls.GetClusterTLSProfileSpec(tlsProfile),
+			ownerRef)
+		if err != nil {
+			log.Error(err, "otelc.NewOpenTelemetryCollector")
+			return err
+		}
+		if err := reconcile.OpenTelemetryCollector(context.Client, desired); err != nil {
+			log.Error(err, "reconcile.OpenTelemetryCollector")
+			return err
+		}
+		return nil
+	}
 
 	if err = collectorFactory.ReconcileCollectorConfig(context.Client, context.Reader, context.Forwarder.Namespace, collectorConfig, ownerRef); err != nil {
 		log.Error(err, "collector.ReconcileCollectorConfig")
@@ -179,7 +226,7 @@ func GenerateConfig(k8Client client.Client, clf obs.ClusterLogForwarder, resourc
 	tlsProfile, _ := tls.FetchAPIServerTlsProfile(k8Client)
 	op[framework.ClusterTLSProfileSpec] = tls.GetClusterTLSProfileSpec(tlsProfile)
 	EvaluateAnnotationsForEnabledCapabilities(clf.Annotations, op)
-	g := forwardergenerator.New()
+	g := forwardergenerator.New(internalobs.CollectorImplementation(clf))
 	generatedConfig, err := g.GenerateConf(secrets, clf.Spec, clf.Namespace, clf.Name, resourceNames, op)
 
 	if err != nil {

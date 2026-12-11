@@ -101,10 +101,11 @@ var _ = Describe("Factory#Daemonset", func() {
 	)
 	BeforeEach(func() {
 		factory = &Factory{
-			ImageName:     constants.VectorName,
-			Visit:         vector.CollectorVisitor,
-			ResourceNames: coreFactory.ResourceNames(*obsruntime.NewClusterLogForwarder(constants.OpenshiftNS, constants.SingletonName, runtime.Initialize)),
-			isDaemonset:   true,
+			ImageName:      constants.VectorName,
+			Visit:          vector.CollectorVisitor,
+			VisitContainer: vector.ContainerVisitor,
+			ResourceNames:  coreFactory.ResourceNames(*obsruntime.NewClusterLogForwarder(constants.OpenshiftNS, constants.SingletonName, runtime.Initialize)),
+			isDaemonset:    true,
 			ConfigMaps: map[string]*v1.ConfigMap{
 				"bar": {},
 			},
@@ -463,15 +464,15 @@ var _ = Describe("Factory#Daemonset", func() {
 			Context("and mounting volumes", func() {
 				It("should mount host path volumes", func() {
 					Expect(podSpec.Volumes).To(IncludeVolume(v1.Volume{
-						Name: sourcePodsName,
+						Name: common.SourcePodsName,
 						VolumeSource: v1.VolumeSource{
 							HostPath: &v1.HostPathVolumeSource{
-								Path: sourcePodsPath}}}))
+								Path: common.SourcePodsPath}}}))
 					Expect(podSpec.Volumes).To(IncludeVolume(v1.Volume{
-						Name: sourceOAuthServerName,
+						Name: common.SourceOAuthServerName,
 						VolumeSource: v1.VolumeSource{
 							HostPath: &v1.HostPathVolumeSource{
-								Path: sourceOAuthServerPath}}}))
+								Path: common.SourceOAuthServerPath}}}))
 					Expect(podSpec.Volumes).To(HaveLen(16))
 				})
 
@@ -568,10 +569,11 @@ var _ = Describe("Factory#Deployment", func() {
 	)
 	BeforeEach(func() {
 		factory = &Factory{
-			ImageName:     constants.VectorName,
-			Visit:         vector.CollectorVisitor,
-			ResourceNames: coreFactory.ResourceNames(*obsruntime.NewClusterLogForwarder(constants.OpenshiftNS, constants.SingletonName, runtime.Initialize)),
-			isDaemonset:   false,
+			ImageName:      constants.VectorName,
+			Visit:          vector.CollectorVisitor,
+			VisitContainer: vector.ContainerVisitor,
+			ResourceNames:  coreFactory.ResourceNames(*obsruntime.NewClusterLogForwarder(constants.OpenshiftNS, constants.SingletonName, runtime.Initialize)),
+			isDaemonset:    false,
 			CommonLabelInitializer: func(o runtime.Object) {
 				runtime.SetCommonLabels(o, constants.VectorName, "test", constants.CollectorName)
 			},
@@ -633,7 +635,7 @@ var _ = Describe("Factory#Deployment", func() {
 			Context("and mounting volumes", func() {
 				It("should not mount host path or sa token volumes", func() {
 					Expect(podSpec.Volumes).NotTo(ContainElement(v1.Volume{Name: saTokenVolumeName, VolumeSource: v1.VolumeSource{Projected: &v1.ProjectedVolumeSource{Sources: []v1.VolumeProjection{saToken}}}}))
-					Expect(podSpec.Volumes).NotTo(ContainElement(v1.Volume{Name: sourcePodsName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: sourcePodsPath}}}))
+					Expect(podSpec.Volumes).NotTo(ContainElement(v1.Volume{Name: common.SourcePodsName, VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: common.SourcePodsPath}}}))
 					Expect(podSpec.Volumes).To(HaveLen(5))
 				})
 			})
@@ -879,8 +881,9 @@ var _ = Describe("Factory#CollectorResourceRequirements", func() {
 
 	BeforeEach(func() {
 		factory = &Factory{
-			ImageName: constants.VectorName,
-			Visit:     vector.CollectorVisitor,
+			ImageName:      constants.VectorName,
+			Visit:          vector.CollectorVisitor,
+			VisitContainer: vector.ContainerVisitor,
 		}
 	})
 	It("should not define any resources when none are specified", func() {
@@ -953,10 +956,11 @@ var _ = Describe("Factory#NewPodSpec Add Cloudwatch STS Resources", func() {
 	)
 	BeforeEach(func() {
 		factory = &Factory{
-			ImageName:     constants.VectorName,
-			Visit:         vector.CollectorVisitor,
-			Secrets:       secrets,
-			ResourceNames: coreFactory.ResourceNames(*obsruntime.NewClusterLogForwarder(constants.OpenshiftNS, constants.SingletonName, runtime.Initialize)),
+			ImageName:      constants.VectorName,
+			Visit:          vector.CollectorVisitor,
+			VisitContainer: vector.ContainerVisitor,
+			Secrets:        secrets,
+			ResourceNames:  coreFactory.ResourceNames(*obsruntime.NewClusterLogForwarder(constants.OpenshiftNS, constants.SingletonName, runtime.Initialize)),
 		}
 	})
 	Context("when collector has a secret containing a credentials key", func() {

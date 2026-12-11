@@ -63,9 +63,26 @@ func ReconcileCollector(context internalcontext.ForwarderContext, pollInterval, 
 		options[framework.OptionServiceAccountTokenSecretName] = resourceNames.ServiceAccountTokenSecret
 	}
 
-	// Add roles to ServiceAccount to allow the collector to read from the node
-	if err = auth.ReconcileRBAC(context.Client, context.Forwarder.Name, context.Forwarder.Namespace, context.Forwarder.Spec.ServiceAccount.Name, ownerRef); err != nil {
-		log.V(3).Error(err, "auth.ReconcileRBAC")
+	// Every collector mounts a hostPath data dir, which only logging-scc permits, so the SCC
+	// grant applies regardless of the inputs.
+	if err = auth.ReconcileSCCRBAC(context.Client, context.Forwarder.Name, context.Forwarder.Namespace, context.Forwarder.Spec.ServiceAccount.Name, ownerRef); err != nil {
+		log.V(3).Error(err, "auth.ReconcileSCCRBAC")
+		return
+	}
+
+	// The cluster-wide metadata-reader grant is only needed to enrich logs read from the node.
+	// Binding it for a receiver-only forwarder would hand a tenant-named service account
+	// cluster-wide pod/namespace/node read (LOG-10804).
+	if internalobs.Inputs(context.Forwarder.Spec.Inputs).NeedsHostAccess() {
+		if err = auth.ReconcileMetadataReaderRBAC(context.Client, context.Forwarder.Namespace, context.Forwarder.Spec.ServiceAccount.Name); err != nil {
+			log.V(3).Error(err, "auth.ReconcileMetadataReaderRBAC")
+			return
+		}
+	}
+	// Release bindings no longer backed by a host-reading forwarder, including any left behind by
+	// a change to spec.serviceAccount.name.
+	if err = auth.PruneMetadataReaderRBAC(context.Client, context.Reader, context.Forwarder); err != nil {
+		log.V(3).Error(err, "auth.PruneMetadataReaderRBAC")
 		return
 	}
 

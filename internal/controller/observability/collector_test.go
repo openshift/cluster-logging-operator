@@ -25,6 +25,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -73,6 +74,24 @@ var _ = Describe("Reconciling the Collector", func() {
 		})
 		receiverForwarder = obsruntime.NewClusterLogForwarder(namespaceName, clfName, runtime.Initialize, func(clf *obs.ClusterLogForwarder) {
 			clf.Annotations = map[string]string{constants.AnnotationEnableCollectorAsDeployment: ""}
+			clf.Spec = obs.ClusterLogForwarderSpec{
+				Inputs: []obs.InputSpec{
+					{
+						Name: "myreceiver",
+						Type: obs.InputTypeReceiver,
+						Receiver: &obs.ReceiverSpec{
+							Type: obs.ReceiverTypeSyslog,
+						},
+					},
+				},
+				ServiceAccount: obs.ServiceAccount{
+					Name: saName,
+				},
+			}
+		})
+		// Without the deployment annotation a receiver-only forwarder still deploys as a
+		// DaemonSet, which is the default and the case LOG-10804 is concerned with.
+		daemonsetReceiverForwarder = obsruntime.NewClusterLogForwarder(namespaceName, clfName, runtime.Initialize, func(clf *obs.ClusterLogForwarder) {
 			clf.Spec = obs.ClusterLogForwarderSpec{
 				Inputs: []obs.InputSpec{
 					{
@@ -266,6 +285,77 @@ var _ = Describe("Reconciling the Collector", func() {
 			Entry("when deployed as a DaemonSet", forwarder),
 			Entry("when deployed as a Deployment", receiverForwarder),
 		)
+
+		It("should grant host-level RBAC (metadata-reader ClusterRoleBinding and SCC role) to the service account when the forwarder has host-reading inputs", func() {
+			beforeEach()
+
+			hostReadingForwarder := forwarder.DeepCopy()
+			hostReadingForwarder.Spec.Inputs = []obs.InputSpec{
+				{
+					Name:        string(obs.InputTypeApplication),
+					Type:        obs.InputTypeApplication,
+					Application: &obs.Application{},
+				},
+			}
+			reconcileCollector(hostReadingForwarder)
+
+			crbKey := types.NamespacedName{Name: fmt.Sprintf("metadata-reader-%s-%s", namespaceName, saName)}
+			crb := &rbacv1.ClusterRoleBinding{}
+			Expect(client.Get(context.TODO(), crbKey, crb)).Should(Succeed(), "Exp. metadata-reader ClusterRoleBinding to be created for a forwarder with host-reading inputs")
+
+			sccRoleKey := types.NamespacedName{Name: fmt.Sprintf("%s-%s-scc", clfName, saName), Namespace: namespaceName}
+			role := &rbacv1.Role{}
+			Expect(client.Get(context.TODO(), sccRoleKey, role)).Should(Succeed(), "Exp. SCC role to be created for a forwarder with host-reading inputs")
+
+			sccRoleBindingKey := types.NamespacedName{Name: fmt.Sprintf("%s-scc", clfName), Namespace: namespaceName}
+			roleBinding := &rbacv1.RoleBinding{}
+			Expect(client.Get(context.TODO(), sccRoleBindingKey, roleBinding)).Should(Succeed(), "Exp. SCC roleBinding to be created for a forwarder with host-reading inputs")
+		})
+
+		DescribeTable("should not bind the cluster-wide metadata-reader ClusterRole for a receiver-only forwarder (LOG-10804)", func(clf *obs.ClusterLogForwarder) {
+			beforeEach()
+			reconcileCollector(clf)
+
+			crbKey := types.NamespacedName{Name: fmt.Sprintf("metadata-reader-%s-%s", namespaceName, saName)}
+			crb := &rbacv1.ClusterRoleBinding{}
+			Expect(apierrors.IsNotFound(client.Get(context.TODO(), crbKey, crb))).To(BeTrue(), "Exp. no metadata-reader ClusterRoleBinding for a receiver-only forwarder")
+
+			// The SCC grant is still expected: every collector mounts a hostPath data dir, which
+			// only logging-scc permits, so revoking it would stop the pod being admitted.
+			sccRoleKey := types.NamespacedName{Name: fmt.Sprintf("%s-%s-scc", clfName, saName), Namespace: namespaceName}
+			Expect(client.Get(context.TODO(), sccRoleKey, &rbacv1.Role{})).Should(Succeed(), "Exp. the SCC role to still be created")
+
+			sccRoleBindingKey := types.NamespacedName{Name: fmt.Sprintf("%s-scc", clfName), Namespace: namespaceName}
+			Expect(client.Get(context.TODO(), sccRoleBindingKey, &rbacv1.RoleBinding{})).Should(Succeed(), "Exp. the SCC roleBinding to still be created")
+		},
+			Entry("when deployed as a Deployment", receiverForwarder),
+			Entry("when deployed as a DaemonSet", daemonsetReceiverForwarder),
+		)
+
+		It("should keep the shared metadata-reader ClusterRoleBinding when another forwarder using the same service account still reads host logs", func() {
+			beforeEach()
+
+			hostReadingForwarder := forwarder.DeepCopy()
+			hostReadingForwarder.Name = "host-reader"
+			hostReadingForwarder.Spec.Inputs = []obs.InputSpec{
+				{
+					Name:        string(obs.InputTypeApplication),
+					Type:        obs.InputTypeApplication,
+					Application: &obs.Application{},
+				},
+			}
+			Expect(client.Create(context.TODO(), hostReadingForwarder.DeepCopy())).Should(Succeed())
+			reconcileCollector(hostReadingForwarder)
+
+			crbKey := types.NamespacedName{Name: fmt.Sprintf("metadata-reader-%s-%s", namespaceName, saName)}
+			Expect(client.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{})).Should(Succeed(), "Exp. the host-reading forwarder to create the shared ClusterRoleBinding")
+
+			// Reconciling a receiver-only forwarder that shares the service account must not
+			// revoke the binding the host-reading forwarder depends on.
+			reconcileCollector(receiverForwarder)
+
+			Expect(client.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{})).Should(Succeed(), "Exp. the shared ClusterRoleBinding to survive, otherwise the two forwarders fight over it every reconcile")
+		})
 
 		DescribeTable("when the cluster proxy is present should use the injected custom CA bundle", func(clf *obs.ClusterLogForwarder, obj cli.Object, templateSpec func(obj cli.Object) corev1.PodTemplateSpec) {
 			beforeEach()

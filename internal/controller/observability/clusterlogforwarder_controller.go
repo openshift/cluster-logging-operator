@@ -153,7 +153,12 @@ func RemoveStaleWorkload(k8Client client.Client, forwarder *obsv1.ClusterLogForw
 func cleanupClusterScopedResources(context internalcontext.ForwarderContext) error {
 	resourceNames := factory.ResourceNames(*context.Forwarder)
 	// Delete the metrics auth ClusterRoleBinding (NotFound errors are ignored by DeleteMetricsAuthRBAC)
-	return auth.DeleteMetricsAuthRBAC(context.Client, resourceNames.MetricsAuthClusterRoleBinding)
+	if err := auth.DeleteMetricsAuthRBAC(context.Client, resourceNames.MetricsAuthClusterRoleBinding); err != nil {
+		return err
+	}
+	// A namespaced owner cannot own the cluster-scoped metadata-reader binding, so garbage
+	// collection never reclaims it and the cluster-wide grant would outlive the forwarder.
+	return auth.PruneMetadataReaderRBAC(context.Client, context.Reader, context.Forwarder)
 }
 
 func MapSecrets(k8Client client.Client, namespace string, inputs internalobs.Inputs, outputs internalobs.Outputs) (secretMap map[string]*corev1.Secret, err error) {

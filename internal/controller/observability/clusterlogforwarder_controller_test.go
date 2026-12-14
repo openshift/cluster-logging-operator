@@ -2,6 +2,9 @@ package observability
 
 import (
 	"context"
+	"errors"
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
@@ -14,12 +17,14 @@ import (
 	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
-	"time"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 var _ = Describe("#Reconcile", func() {
@@ -131,4 +136,85 @@ spec:
 		})
 	})
 
+	Context("cluster-scoped resource cleanup finalizer", func() {
+		newReconciler := func(fakeClient client.Client, forwarder *obs.ClusterLogForwarder) ClusterLogForwarderReconciler {
+			return ClusterLogForwarderReconciler{
+				PollInterval: 500 * time.Millisecond,
+				TimeOut:      1 * time.Second,
+				NewForwarderContext: func() obscontext.ForwarderContext {
+					return obscontext.ForwarderContext{Client: fakeClient, Reader: fakeClient, Forwarder: forwarder}
+				},
+			}
+		}
+
+		It("should add the finalizer to a new forwarder so deletion cleanup is guaranteed to run", func() {
+			clf := &obs.ClusterLogForwarder{
+				ObjectMeta: metav1.ObjectMeta{Name: "collector", Namespace: "app-ns"},
+				Spec:       obs.ClusterLogForwarderSpec{ManagementState: obs.ManagementStateUnmanaged},
+			}
+			fakeClient := fake.NewClientBuilder().WithRuntimeObjects(clf).Build()
+			r := newReconciler(fakeClient, clf)
+
+			_, err := r.Reconcile(context.TODO(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: clf.Namespace, Name: clf.Name}})
+			Expect(err).To(Succeed())
+
+			persisted := &obs.ClusterLogForwarder{}
+			Expect(fakeClient.Get(context.TODO(), types.NamespacedName{Namespace: clf.Namespace, Name: clf.Name}, persisted)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(persisted, clusterScopedResourcesFinalizer)).To(BeTrue(),
+				"Exp. the finalizer to be persisted so the forwarder cannot be removed before cleanup runs")
+		})
+
+		It("should remove the finalizer only after cleanup succeeds", func() {
+			now := metav1.Now()
+			clf := &obs.ClusterLogForwarder{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "collector", Namespace: "app-ns",
+					Finalizers:        []string{clusterScopedResourcesFinalizer},
+					DeletionTimestamp: &now,
+				},
+				Spec: obs.ClusterLogForwarderSpec{ServiceAccount: obs.ServiceAccount{Name: "collector"}},
+			}
+			fakeClient := fake.NewClientBuilder().WithRuntimeObjects(clf).Build()
+			r := newReconciler(fakeClient, clf)
+
+			_, err := r.Reconcile(context.TODO(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: clf.Namespace, Name: clf.Name}})
+			Expect(err).To(Succeed())
+
+			// Removing the last finalizer lets Kubernetes complete the deletion, so the forwarder
+			// is fully gone now - there is no finalizer left to inspect on it.
+			getErr := fakeClient.Get(context.TODO(), types.NamespacedName{Namespace: clf.Namespace, Name: clf.Name}, &obs.ClusterLogForwarder{})
+			Expect(apierrors.IsNotFound(getErr)).To(BeTrue(), "Exp. the forwarder to be fully deleted once cleanup released its finalizer")
+		})
+
+		It("should keep the finalizer and retry when cleanup fails", func() {
+			now := metav1.Now()
+			clf := &obs.ClusterLogForwarder{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "collector", Namespace: "app-ns",
+					Finalizers:        []string{clusterScopedResourcesFinalizer},
+					DeletionTimestamp: &now,
+				},
+				Spec: obs.ClusterLogForwarderSpec{ServiceAccount: obs.ServiceAccount{Name: "collector"}},
+			}
+			boom := errors.New("boom")
+			fakeClient := fake.NewClientBuilder().WithRuntimeObjects(clf).WithInterceptorFuncs(interceptor.Funcs{
+				Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+					if _, ok := obj.(*v1.ClusterRoleBinding); ok {
+						return boom
+					}
+					return c.Delete(ctx, obj, opts...)
+				},
+			}).Build()
+			r := newReconciler(fakeClient, clf)
+
+			_, err := r.Reconcile(context.TODO(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: clf.Namespace, Name: clf.Name}})
+			Expect(err).To(MatchError(boom))
+
+			persisted := &obs.ClusterLogForwarder{}
+			Expect(fakeClient.Get(context.TODO(), types.NamespacedName{Namespace: clf.Namespace, Name: clf.Name}, persisted)).To(Succeed(),
+				"Exp. the forwarder to still exist, held by its finalizer")
+			Expect(controllerutil.ContainsFinalizer(persisted, clusterScopedResourcesFinalizer)).To(BeTrue(),
+				"Exp. the finalizer to remain so cleanup is retried on the next reconcile")
+		})
+	})
 })

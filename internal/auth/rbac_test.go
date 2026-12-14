@@ -1,12 +1,24 @@
 package auth_test
 
 import (
+	"context"
+	"errors"
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	auth "github.com/openshift/cluster-logging-operator/internal/auth"
 	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/test"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 var _ = Describe("NewMetaDataReaderClusterRoleBinding", func() {
@@ -30,6 +42,221 @@ subjects:
 	It("should not have owner references", func() {
 		crb := auth.NewMetaDataReaderClusterRoleBinding(constants.OpenshiftNS, "logcollector")
 		Expect(crb.OwnerReferences).To(BeEmpty())
+	})
+})
+
+var _ = Describe("PruneMetadataReaderRBAC", func() {
+	const (
+		namespace = "tenant-ns"
+		sa        = "my-sa"
+	)
+	var (
+		k8sClient client.Client
+		receiver  *obs.ClusterLogForwarder
+
+		newForwarder = func(name string, spec obs.ClusterLogForwarderSpec) *obs.ClusterLogForwarder {
+			spec.ServiceAccount = obs.ServiceAccount{Name: sa}
+			return &obs.ClusterLogForwarder{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+				Spec:       spec,
+			}
+		}
+		crbKeyFor = func(ns, saName string) types.NamespacedName {
+			return types.NamespacedName{Name: auth.NewMetaDataReaderClusterRoleBinding(ns, saName).Name}
+		}
+		crbKey = crbKeyFor(namespace, sa)
+	)
+
+	BeforeEach(func() {
+		receiver = newForwarder("receiver-only", obs.ClusterLogForwarderSpec{
+			Inputs: []obs.InputSpec{
+				{Name: "r", Type: obs.InputTypeReceiver, Receiver: &obs.ReceiverSpec{Type: obs.ReceiverTypeSyslog}},
+			},
+		})
+	})
+
+	It("should remove the metadata-reader binding but leave the SCC role and roleBinding, which every collector needs", func() {
+		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(
+			auth.NewMetaDataReaderClusterRoleBinding(namespace, sa),
+			auth.NewServiceAccountSCCRole(namespace, receiver.Name, sa, metav1.OwnerReference{}),
+			auth.NewServiceAccountSCCRoleBinding(namespace, receiver.Name, sa, metav1.OwnerReference{}),
+			receiver,
+		).Build()
+
+		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, receiver)).To(Succeed())
+
+		Expect(apierrors.IsNotFound(k8sClient.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{}))).To(BeTrue())
+
+		// The collector always mounts a hostPath data dir, so revoking logging-scc would stop
+		// the pod being admitted.
+		roleKey := types.NamespacedName{Name: auth.NewServiceAccountSCCRole(namespace, receiver.Name, sa, metav1.OwnerReference{}).Name, Namespace: namespace}
+		Expect(k8sClient.Get(context.TODO(), roleKey, &rbacv1.Role{})).To(Succeed())
+		bindingKey := types.NamespacedName{Name: auth.NewServiceAccountSCCRoleBinding(namespace, receiver.Name, sa, metav1.OwnerReference{}).Name, Namespace: namespace}
+		Expect(k8sClient.Get(context.TODO(), bindingKey, &rbacv1.RoleBinding{})).To(Succeed())
+	})
+
+	It("should be a no-op when nothing was granted", func() {
+		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(receiver).Build()
+		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, receiver)).To(Succeed())
+	})
+
+	DescribeTable("should keep the shared metadata-reader binding when a forwarder sharing the service account still needs host access",
+		func(sibling *obs.ClusterLogForwarder) {
+			k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(
+				auth.NewMetaDataReaderClusterRoleBinding(namespace, sa),
+				receiver,
+				sibling,
+			).Build()
+
+			Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, receiver)).To(Succeed())
+
+			Expect(k8sClient.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{})).To(Succeed(),
+				"Exp. the binding the sibling forwarder depends on to survive")
+		},
+		Entry("when the sibling declares a host-reading input", newForwarder("host-reader", obs.ClusterLogForwarderSpec{
+			Inputs: []obs.InputSpec{{Name: "app", Type: obs.InputTypeApplication, Application: &obs.Application{}}},
+		})),
+		// Reserved input names are only materialized into spec.inputs by initialize.MigrateInputs,
+		// so a sibling read straight from the API may reference them only from a pipeline.
+		Entry("when the sibling references a reserved input name only from a pipeline", newForwarder("host-reader", obs.ClusterLogForwarderSpec{
+			Pipelines: []obs.PipelineSpec{{Name: "p", InputRefs: []string{obs.InputTypeApplication.String()}}},
+		})),
+	)
+
+	It("should remove the shared binding when the only other forwarder needing it is itself being deleted", func() {
+		deleting := newForwarder("host-reader", obs.ClusterLogForwarderSpec{
+			Inputs: []obs.InputSpec{{Name: "app", Type: obs.InputTypeApplication, Application: &obs.Application{}}},
+		})
+		deleting.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+		deleting.Finalizers = []string{"logging.openshift.io/test"}
+		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(
+			auth.NewMetaDataReaderClusterRoleBinding(namespace, sa),
+			receiver,
+			deleting,
+		).Build()
+
+		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, receiver)).To(Succeed())
+
+		Expect(apierrors.IsNotFound(k8sClient.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{}))).To(BeTrue(),
+			"Exp. the binding to be removed, otherwise deleting forwarders together orphans it")
+	})
+
+	It("should remove the binding orphaned by a change to spec.serviceAccount.name", func() {
+		renamed := newForwarder("host-reader", obs.ClusterLogForwarderSpec{
+			Inputs: []obs.InputSpec{{Name: "app", Type: obs.InputTypeApplication, Application: &obs.Application{}}},
+		})
+		renamed.Spec.ServiceAccount = obs.ServiceAccount{Name: "sa-b"}
+		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(
+			// left behind by the previous spec.serviceAccount.name
+			auth.NewMetaDataReaderClusterRoleBinding(namespace, "sa-a"),
+			auth.NewMetaDataReaderClusterRoleBinding(namespace, "sa-b"),
+			renamed,
+		).Build()
+
+		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, renamed)).To(Succeed())
+
+		staleKey := crbKeyFor(namespace, "sa-a")
+		Expect(apierrors.IsNotFound(k8sClient.Get(context.TODO(), staleKey, &rbacv1.ClusterRoleBinding{}))).To(BeTrue(),
+			"Exp. the binding for the previous service account to be pruned")
+
+		currentKey := crbKeyFor(namespace, "sa-b")
+		Expect(k8sClient.Get(context.TODO(), currentKey, &rbacv1.ClusterRoleBinding{})).To(Succeed(),
+			"Exp. the binding for the current service account to survive")
+	})
+
+	It("should not prune bindings for service accounts in another namespace", func() {
+		// metadata-reader-<ns>-<sa> is ambiguous: namespace "tenant" + account "ns-my-sa" and
+		// namespace "tenant-ns" + account "my-sa" collide, so pruning must match on the subject.
+		other := auth.NewMetaDataReaderClusterRoleBinding("tenant", "ns-my-sa")
+		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(other, receiver).Build()
+
+		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, receiver)).To(Succeed())
+
+		Expect(k8sClient.Get(context.TODO(), types.NamespacedName{Name: other.Name}, &rbacv1.ClusterRoleBinding{})).To(Succeed(),
+			"Exp. a binding whose subject is in another namespace to be left alone")
+	})
+
+	It("should not prune the LogFileMetricExporter binding, which no forwarder drives", func() {
+		lfme := auth.NewMetaDataReaderClusterRoleBinding(constants.OpenshiftNS, constants.LogfilesmetricexporterName)
+		// A forwarder actually in openshift-logging is required: pruning only ever considers
+		// bindings whose subject is in the forwarder's own namespace.
+		operatorNSForwarder := newForwarder("receiver-only", obs.ClusterLogForwarderSpec{
+			Inputs: []obs.InputSpec{
+				{Name: "r", Type: obs.InputTypeReceiver, Receiver: &obs.ReceiverSpec{Type: obs.ReceiverTypeSyslog}},
+			},
+		})
+		operatorNSForwarder.Namespace = constants.OpenshiftNS
+		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(lfme, operatorNSForwarder).Build()
+
+		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, operatorNSForwarder)).To(Succeed())
+
+		Expect(k8sClient.Get(context.TODO(), types.NamespacedName{Name: lfme.Name}, &rbacv1.ClusterRoleBinding{})).To(Succeed())
+	})
+
+	It("should prune a tenant forwarder's binding even when its service account is also named logfilesmetricexporter", func() {
+		// The LFME exemption must check namespace, not just name - otherwise a tenant could pick
+		// this exact, publicly known account name in their own namespace to make the binding
+		// permanently unprunable.
+		tenantLFMELookalike := newForwarder("receiver-only", obs.ClusterLogForwarderSpec{
+			Inputs: []obs.InputSpec{
+				{Name: "r", Type: obs.InputTypeReceiver, Receiver: &obs.ReceiverSpec{Type: obs.ReceiverTypeSyslog}},
+			},
+		})
+		tenantLFMELookalike.Spec.ServiceAccount = obs.ServiceAccount{Name: constants.LogfilesmetricexporterName}
+		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(
+			auth.NewMetaDataReaderClusterRoleBinding(namespace, constants.LogfilesmetricexporterName),
+			tenantLFMELookalike,
+		).Build()
+
+		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, tenantLFMELookalike)).To(Succeed())
+
+		tenantKey := crbKeyFor(namespace, constants.LogfilesmetricexporterName)
+		Expect(apierrors.IsNotFound(k8sClient.Get(context.TODO(), tenantKey, &rbacv1.ClusterRoleBinding{}))).To(BeTrue(),
+			"Exp. the tenant namespace binding to be pruned despite sharing the LFME account name")
+	})
+
+	It("should attempt every prunable binding even when one deletion fails", func() {
+		otherSAForwarder := newForwarder("other-sa-forwarder", obs.ClusterLogForwarderSpec{
+			Inputs: []obs.InputSpec{
+				{Name: "r", Type: obs.InputTypeReceiver, Receiver: &obs.ReceiverSpec{Type: obs.ReceiverTypeSyslog}},
+			},
+		})
+		otherSAForwarder.Spec.ServiceAccount = obs.ServiceAccount{Name: "other-sa"}
+		failingBinding := auth.NewMetaDataReaderClusterRoleBinding(namespace, "other-sa")
+		prunable := auth.NewMetaDataReaderClusterRoleBinding(namespace, sa)
+		base := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(receiver, otherSAForwarder, failingBinding, prunable).Build()
+
+		boom := errors.New("boom")
+		failingClient := interceptor.NewClient(base, interceptor.Funcs{
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if obj.GetName() == failingBinding.Name {
+					return boom
+				}
+				return c.Delete(ctx, obj, opts...)
+			},
+		})
+
+		err := auth.PruneMetadataReaderRBAC(failingClient, failingClient, receiver)
+		Expect(err).To(MatchError(boom))
+
+		Expect(apierrors.IsNotFound(failingClient.Get(context.TODO(), types.NamespacedName{Name: prunable.Name}, &rbacv1.ClusterRoleBinding{}))).To(BeTrue(),
+			"Exp. the unrelated prunable binding to still be removed despite the other deletion failing")
+	})
+
+	It("should remove the shared binding when the other forwarder uses a different service account", func() {
+		other := newForwarder("host-reader", obs.ClusterLogForwarderSpec{
+			Inputs: []obs.InputSpec{{Name: "app", Type: obs.InputTypeApplication, Application: &obs.Application{}}},
+		})
+		other.Spec.ServiceAccount = obs.ServiceAccount{Name: "other-sa"}
+		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(
+			auth.NewMetaDataReaderClusterRoleBinding(namespace, sa),
+			receiver,
+			other,
+		).Build()
+
+		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, receiver)).To(Succeed())
+
+		Expect(apierrors.IsNotFound(k8sClient.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{}))).To(BeTrue())
 	})
 })
 

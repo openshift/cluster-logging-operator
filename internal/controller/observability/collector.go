@@ -63,9 +63,28 @@ func ReconcileCollector(context internalcontext.ForwarderContext, pollInterval, 
 		options[framework.OptionServiceAccountTokenSecretName] = resourceNames.ServiceAccountTokenSecret
 	}
 
-	// Add roles to ServiceAccount to allow the collector to read from the node
-	if err = auth.ReconcileRBAC(context.Client, context.Forwarder.Name, context.Forwarder.Namespace, context.Forwarder.Spec.ServiceAccount.Name, ownerRef); err != nil {
-		log.V(3).Error(err, "auth.ReconcileRBAC")
+	// Every collector mounts a hostPath data dir, which only logging-scc permits, so the SCC
+	// grant applies regardless of the inputs.
+	if err = auth.ReconcileSCCRBAC(context.Client, context.Forwarder.Name, context.Forwarder.Namespace, context.Forwarder.Spec.ServiceAccount.Name, ownerRef); err != nil {
+		log.V(3).Error(err, "auth.ReconcileSCCRBAC")
+		return
+	}
+
+	// The cluster-wide metadata-reader grant is only used by Vector's kubernetes_logs source to
+	// enrich container-source logs with pod/namespace metadata; journal and audit sources are
+	// plain host files with no such lookup. Binding it for a forwarder that never reads container
+	// logs (e.g. receiver-only) would hand a tenant-named service account cluster-wide
+	// pod/namespace/node read it has no use for (LOG-10804).
+	if internalobs.Inputs(context.Forwarder.Spec.Inputs).HasContainerSource() {
+		if err = auth.ReconcileMetadataReaderRBAC(context.Client, context.Forwarder.Namespace, context.Forwarder.Spec.ServiceAccount.Name); err != nil {
+			log.V(3).Error(err, "auth.ReconcileMetadataReaderRBAC")
+			return
+		}
+	}
+	// Release bindings no longer backed by a forwarder reading container-source logs, including
+	// any left behind by a change to spec.serviceAccount.name.
+	if err = auth.PruneMetadataReaderRBAC(context.Client, context.Reader, context.Forwarder); err != nil {
+		log.V(3).Error(err, "auth.PruneMetadataReaderRBAC")
 		return
 	}
 

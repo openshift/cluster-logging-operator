@@ -53,11 +53,11 @@ func (b *AuthorizationBuilder) Create() (sa *corev1.ServiceAccount, err error) {
 				Kind:     "ClusterRole",
 				Name:     role,
 			},
-			[]rbacv1.Subject{{
+			rbacv1.Subject{
 				Kind:      "ServiceAccount",
 				Name:      sa.Name,
 				Namespace: sa.Namespace,
-			}},
+			},
 		)
 		b.tc.AddCleanup(func() error {
 			return b.tc.Test.Delete(crb)

@@ -57,14 +57,14 @@ var _ = Describe("[Functional][Metrics] Discarded source logs metrics", func() {
 		metricsReaderBinding = runtime.NewClusterRoleBinding(
 			roleName,
 			runtime.NewClusterRoleRef(roleName),
-			[]rbacv1.Subject{runtime.NewServiceAccountSubject("default", framework.Namespace)},
+			runtime.NewServiceAccountSubject("default", framework.Namespace),
 		)
 		Expect(framework.Test.Create(metricsReaderBinding)).To(Succeed())
 
 		tokenReviewBinding = runtime.NewClusterRoleBinding(
 			fmt.Sprintf("%s-token-reviewer", framework.Name),
 			runtime.NewClusterRoleRef("system:auth-delegator"),
-			[]rbacv1.Subject{runtime.NewServiceAccountSubject("default", framework.Namespace)},
+			runtime.NewServiceAccountSubject("default", framework.Namespace),
 		)
 		Expect(framework.Test.Create(tokenReviewBinding)).To(Succeed())
 	})

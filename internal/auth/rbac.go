@@ -13,7 +13,6 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/utils"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/set"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -253,38 +252,37 @@ func NewMetricsAuthClusterRoleBinding(name, saNamespace, saName string) *rbacv1.
 			Kind:     "ClusterRole",
 			Name:     systemAuthDelegatorClusterRoleName,
 		},
-		[]rbacv1.Subject{{
+		rbacv1.Subject{
 			Kind:      "ServiceAccount",
 			Name:      saName,
 			Namespace: saNamespace,
-		}},
+		},
 	)
 }
 
 // NewMetaDataReaderClusterRoleBinding stubs a clusterrolebinding to allow reading of pod metadata (i.e. labels)
 func NewMetaDataReaderClusterRoleBinding(saNamespace, saName string) *rbacv1.ClusterRoleBinding {
 	name := fmt.Sprintf("metadata-reader-%s-%s", saNamespace, saName)
-	return runtime.NewClusterRoleBinding(
+	desired := runtime.NewClusterRoleBinding(
 		name,
 		rbacv1.RoleRef{
 			APIGroup: rbacv1.GroupName,
 			Kind:     "ClusterRole",
 			Name:     metadataReaderClusterRoleName,
 		},
-		[]rbacv1.Subject{{
+		rbacv1.Subject{
 			Kind:      "ServiceAccount",
 			Name:      saName,
 			Namespace: saNamespace,
-		}},
-		func(o k8sruntime.Object) {
-			// name identifies what this binding is, same as every other object the collector
-			// owns; the binding has no single owning forwarder (it's shared per
-			// namespace+serviceAccount), so saName stands in as the "instance"; component is the
-			// collector, like the rest of its RBAC and workload objects - this binding plays no
-			// different architectural role than those.
-			runtime.SetCommonLabels(o, metadataReaderClusterRoleName, saName, constants.CollectorName)
 		},
 	)
+	// name identifies what this binding is, same as every other object the collector owns; the
+	// binding has no single owning forwarder (it's shared per namespace+serviceAccount), so saName
+	// stands in as the "instance"; component is the collector, like the rest of its RBAC and
+	// workload objects - this binding plays no different architectural role than those.
+	runtime.SetCommonLabels(desired, metadataReaderClusterRoleName, saName, constants.CollectorName)
+
+	return desired
 }
 
 func NewServiceAccountSCCRole(namespace, name, saName string, owner metav1.OwnerReference) *rbacv1.Role {

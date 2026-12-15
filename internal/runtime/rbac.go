@@ -1,9 +1,6 @@
 package runtime
 
-import (
-	rbacv1 "k8s.io/api/rbac/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-)
+import rbacv1 "k8s.io/api/rbac/v1"
 
 // NewPolicyRule stubs policy rule
 func NewPolicyRule(apiGroups, resources, resourceNames, verbs []string) rbacv1.PolicyRule {
@@ -63,12 +60,12 @@ func NewSubjects(subjects ...rbacv1.Subject) []rbacv1.Subject {
 }
 
 // NewClusterRoleBinding returns a role with namespace, names, rules
-func NewClusterRoleBinding(name string, roleRef rbacv1.RoleRef, subjects []rbacv1.Subject, visitors ...func(o runtime.Object)) *rbacv1.ClusterRoleBinding {
+func NewClusterRoleBinding(name string, roleRef rbacv1.RoleRef, subjects ...rbacv1.Subject) *rbacv1.ClusterRoleBinding {
 	binding := &rbacv1.ClusterRoleBinding{
 		RoleRef:  roleRef,
 		Subjects: subjects,
 	}
-	Initialize(binding, "", name, visitors...)
+	Initialize(binding, "", name)
 	return binding
 }
 

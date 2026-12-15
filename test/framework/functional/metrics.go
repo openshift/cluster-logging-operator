@@ -31,7 +31,7 @@ func (f *CollectorFunctionalFramework) SetupMetricsRBAC() (metricsReaderRole *rb
 	metricsReaderBinding = runtime.NewClusterRoleBinding(
 		roleName,
 		runtime.NewClusterRoleRef(roleName),
-		runtime.NewServiceAccountSubject("default", f.Namespace),
+		[]rbacv1.Subject{runtime.NewServiceAccountSubject("default", f.Namespace)},
 	)
 	if err = f.Test.Create(metricsReaderBinding); err != nil {
 		return nil, nil, nil, err
@@ -41,7 +41,7 @@ func (f *CollectorFunctionalFramework) SetupMetricsRBAC() (metricsReaderRole *rb
 	tokenReviewBinding = runtime.NewClusterRoleBinding(
 		tokenReviewName,
 		runtime.NewClusterRoleRef("system:auth-delegator"),
-		runtime.NewServiceAccountSubject("default", f.Namespace),
+		[]rbacv1.Subject{runtime.NewServiceAccountSubject("default", f.Namespace)},
 	)
 	if err = f.Test.Create(tokenReviewBinding); err != nil {
 		return nil, nil, nil, err

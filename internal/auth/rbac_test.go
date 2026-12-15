@@ -10,6 +10,7 @@ import (
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	auth "github.com/openshift/cluster-logging-operator/internal/auth"
 	"github.com/openshift/cluster-logging-operator/internal/constants"
+	internalruntime "github.com/openshift/cluster-logging-operator/internal/runtime"
 	"github.com/openshift/cluster-logging-operator/test"
 	"github.com/openshift/cluster-logging-operator/version"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -32,7 +33,7 @@ metadata:
   labels:
     app.kubernetes.io/name: metadata-reader
     app.kubernetes.io/instance: logcollector
-    app.kubernetes.io/component: metadata-reader
+    app.kubernetes.io/component: collector
     app.kubernetes.io/part-of: cluster-logging
     app.kubernetes.io/managed-by: cluster-logging-operator
     app.kubernetes.io/version: ` + version.Version + `
@@ -101,6 +102,27 @@ var _ = Describe("PruneMetadataReaderRBAC", func() {
 		Expect(k8sClient.Get(context.TODO(), roleKey, &rbacv1.Role{})).To(Succeed())
 		bindingKey := types.NamespacedName{Name: auth.NewServiceAccountSCCRoleBinding(namespace, receiver.Name, sa, metav1.OwnerReference{}).Name, Namespace: namespace}
 		Expect(k8sClient.Get(context.TODO(), bindingKey, &rbacv1.RoleBinding{})).To(Succeed())
+	})
+
+	It("should prune a legacy binding created before this package labeled its bindings", func() {
+		// Pre-upgrade bindings have no app.kubernetes.io/* labels: reconcile.ClusterRoleBinding's
+		// update path only ever syncs Subjects, never Labels, and a binding that no longer needs
+		// the grant is never reconciled again to pick the label up. Discovery must not depend on
+		// the label being present, or every over-privileged binding from before this fix existed
+		// would survive upgrade forever - exactly what this fix exists to clean up.
+		legacyUnlabeled := internalruntime.NewClusterRoleBinding(
+			auth.NewMetaDataReaderClusterRoleBinding(namespace, sa).Name,
+			rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "metadata-reader"},
+			[]rbacv1.Subject{{Kind: "ServiceAccount", Name: sa, Namespace: namespace}},
+		)
+		Expect(legacyUnlabeled.Labels).To(BeEmpty(), "Exp. this binding to simulate one with no labels at all")
+
+		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(legacyUnlabeled, receiver).Build()
+
+		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, receiver)).To(Succeed())
+
+		Expect(apierrors.IsNotFound(k8sClient.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{}))).To(BeTrue(),
+			"Exp. an unlabeled legacy binding to still be discovered and pruned")
 	})
 
 	It("should be a no-op when nothing was granted", func() {

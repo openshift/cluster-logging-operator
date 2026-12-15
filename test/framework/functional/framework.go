@@ -261,11 +261,11 @@ func (f *CollectorFunctionalFramework) DeployWithVisitors(visitors []runtime.Pod
 			Kind:     "ClusterRole",
 			Name:     role.Name,
 		},
-		v1.Subject{
+		[]v1.Subject{{
 			Kind:      "ServiceAccount",
 			Name:      "default",
 			Namespace: f.Test.NS.Name,
-		},
+		}},
 	)
 	if err = f.Test.Create(rolebinding); err != nil {
 		return err

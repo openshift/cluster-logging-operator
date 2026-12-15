@@ -88,7 +88,7 @@ func (s *Scanner) Deploy(scannerNamespace, targetNamespace string) (*batchv1.Job
 				Kind:     "ClusterRole",
 				Name:     roleName,
 			},
-			subject)
+			[]rbacv1.Subject{subject})
 		if _, err := s.KubeClient.RbacV1().ClusterRoleBindings().Create(context.TODO(), crb, metav1.CreateOptions{}); err != nil {
 			if !apierrors.IsAlreadyExists(err) {
 				return nil, fmt.Errorf("failed to create ClusterRoleBinding: %w", err)

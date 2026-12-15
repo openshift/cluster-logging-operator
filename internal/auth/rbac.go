@@ -13,6 +13,7 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/utils"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/set"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -108,12 +109,14 @@ func ReconcileSCCRBAC(k8sClient client.Client, rbacName, saNamespace, saName str
 // orphaned: a forwarder losing its container-source inputs, a change to spec.serviceAccount.name,
 // and forwarder deletion (CVE-2026-133354 / LOG-10804).
 //
-// Candidates are narrowed to bindings carrying the common labels this package stamps on every
-// metadata-reader ClusterRoleBinding it creates (see NewMetaDataReaderClusterRoleBinding), so a
-// binding this code didn't create is never a candidate for deletion. Among those, bindings are
-// matched by their subject rather than their name: the name metadata-reader-<namespace>-<sa> is
-// ambiguous - namespace "foo" with account "bar-baz" and namespace "foo-bar" with account "baz"
-// both produce metadata-reader-foo-bar-baz.
+// Candidates are discovered by RoleRef rather than the common labels this package stamps on
+// bindings it creates (see NewMetaDataReaderClusterRoleBinding): a binding from before those
+// labels existed would otherwise never be found, since reconcile.ClusterRoleBinding's update path
+// only syncs Subjects, not Labels, and a binding that no longer needs the grant is never
+// reconciled again to pick the label up - exactly the bindings this function exists to clean up.
+// Among RoleRef matches, bindings are matched by their subject rather than their name: the name
+// metadata-reader-<namespace>-<sa> is ambiguous - namespace "foo" with account "bar-baz" and
+// namespace "foo-bar" with account "baz" both produce metadata-reader-foo-bar-baz.
 func PruneMetadataReaderRBAC(k8sClient client.Client, reader client.Reader, forwarder *obs.ClusterLogForwarder) error {
 	namespace := forwarder.Namespace
 	needed, err := serviceAccountsNeedingMetadataReader(k8sClient, namespace, forwarder.Name)
@@ -127,10 +130,7 @@ func PruneMetadataReaderRBAC(k8sClient client.Client, reader client.Reader, forw
 	}
 
 	bindings := &rbacv1.ClusterRoleBindingList{}
-	if err := reader.List(context.TODO(), bindings, client.MatchingLabels{
-		constants.LabelK8sManagedBy: constants.ClusterLoggingOperator,
-		constants.LabelK8sComponent: metadataReaderClusterRoleName,
-	}); err != nil {
+	if err := reader.List(context.TODO(), bindings); err != nil {
 		return err
 	}
 	var errs []error
@@ -192,9 +192,15 @@ func serviceAccountsNeedingMetadataReader(k8sClient client.Client, namespace, ex
 // specNeedsMetadataReader reports whether a spec has container-source inputs (application, or
 // infrastructure with its default or explicit container source). Vector's kubernetes_logs source,
 // used only for those inputs, is the sole consumer of the metadata-reader ClusterRole - journal
-// and audit sources are plain host files with no live pod/namespace lookup. This operates on a raw
-// spec as stored in the API, where a pipeline may reference a reserved input name without a
-// matching spec.inputs entry, since those are only materialized later by initialize.MigrateInputs.
+// and audit sources are plain host files with no live pod/namespace lookup.
+//
+// This is called on two kinds of spec: the forwarder being reconciled, whose spec has already been
+// through initialize.MigrateInputs (clusterlogforwarder_controller.go's initialize(), called before
+// ReconcileCollector/validateForwarder) and so has a materialized spec.inputs entry for any reserved
+// input name a pipeline references; and sibling forwarders in serviceAccountsNeedingMetadataReader,
+// read straight from the API via k8sClient.List and never migrated, where a pipeline may reference a
+// reserved input name with no corresponding spec.inputs entry at all. The pipeline loop below exists
+// for that second, unmigrated case - it's redundant but harmless for the first.
 func specNeedsMetadataReader(spec obs.ClusterLogForwarderSpec) bool {
 	if internalobs.Inputs(spec.Inputs).HasContainerSource() {
 		return true
@@ -247,36 +253,38 @@ func NewMetricsAuthClusterRoleBinding(name, saNamespace, saName string) *rbacv1.
 			Kind:     "ClusterRole",
 			Name:     systemAuthDelegatorClusterRoleName,
 		},
-		rbacv1.Subject{
+		[]rbacv1.Subject{{
 			Kind:      "ServiceAccount",
 			Name:      saName,
 			Namespace: saNamespace,
-		},
+		}},
 	)
 }
 
 // NewMetaDataReaderClusterRoleBinding stubs a clusterrolebinding to allow reading of pod metadata (i.e. labels)
 func NewMetaDataReaderClusterRoleBinding(saNamespace, saName string) *rbacv1.ClusterRoleBinding {
 	name := fmt.Sprintf("metadata-reader-%s-%s", saNamespace, saName)
-	desired := runtime.NewClusterRoleBinding(name,
+	return runtime.NewClusterRoleBinding(
+		name,
 		rbacv1.RoleRef{
 			APIGroup: rbacv1.GroupName,
 			Kind:     "ClusterRole",
 			Name:     metadataReaderClusterRoleName,
 		},
-		rbacv1.Subject{
+		[]rbacv1.Subject{{
 			Kind:      "ServiceAccount",
 			Name:      saName,
 			Namespace: saNamespace,
+		}},
+		func(o k8sruntime.Object) {
+			// name identifies what this binding is, same as every other object the collector
+			// owns; the binding has no single owning forwarder (it's shared per
+			// namespace+serviceAccount), so saName stands in as the "instance"; component is the
+			// collector, like the rest of its RBAC and workload objects - this binding plays no
+			// different architectural role than those.
+			runtime.SetCommonLabels(o, metadataReaderClusterRoleName, saName, constants.CollectorName)
 		},
 	)
-	// The binding has no single owning forwarder (it's shared per namespace+serviceAccount), so
-	// saName stands in as the "instance" - it's what PruneMetadataReaderRBAC can then list by
-	// component to find candidates without scanning every ClusterRoleBinding in the cluster, and
-	// without touching bindings it didn't create.
-	runtime.SetCommonLabels(desired, metadataReaderClusterRoleName, saName, metadataReaderClusterRoleName)
-
-	return desired
 }
 
 func NewServiceAccountSCCRole(namespace, name, saName string, owner metav1.OwnerReference) *rbacv1.Role {

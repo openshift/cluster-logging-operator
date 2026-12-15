@@ -62,7 +62,7 @@ func RoleBinding(k8Client client.Client, desired *rbacv1.RoleBinding) error {
 
 func ClusterRoleBinding(k8sClient client.Client, name string, generator func() *rbacv1.ClusterRoleBinding) error {
 	desired := generator()
-	existing := runtime.NewClusterRoleBinding(name, rbacv1.RoleRef{})
+	existing := runtime.NewClusterRoleBinding(name, rbacv1.RoleRef{}, nil)
 	err := k8sClient.Get(context.TODO(), client.ObjectKeyFromObject(existing), existing)
 	if apierrors.IsNotFound(err) {
 		log.V(3).Info("Creating clusterRoleBinding", "name", name)
@@ -90,7 +90,7 @@ func ClusterRoleBinding(k8sClient client.Client, name string, generator func() *
 }
 
 func DeleteClusterRoleBinding(k8sClient client.Client, name string) error {
-	object := runtime.NewClusterRoleBinding(name, rbacv1.RoleRef{})
+	object := runtime.NewClusterRoleBinding(name, rbacv1.RoleRef{}, nil)
 	log.V(3).Info("Deleting ClusterRoleBinding", "name", name)
 	err := k8sClient.Delete(context.TODO(), object)
 	// Ignore NotFound errors - resource is already deleted

@@ -95,6 +95,8 @@ a|
 
 |https://issues.redhat.com/browse/LOG-3270[TLS Security Profile Compliance]
 |Comply with OCP cluster-wide cryptographic profiles for internal communication and allow configuration of outbound connection profiles. See link:./tls_security_profile.adoc[details]
+|link:../../docs/design/protect-collector-serviceaccounts.md[Protected collector ServiceAccounts]|ValidatingAdmissionPolicy prevents a collector ServiceAccount from being reused by an arbitrary Pod or workload; requires OCP 4.17+ (CVE-2026-10609)
+|link:../administration/troubleshooting.md#3-a-clusterlogforwarder-createupdate-is-denied-is-not-authorized-to-use-serviceaccount[CLF ServiceAccount authorization]|ValidatingAdmissionPolicy requires the ClusterLogForwarder author to hold `use` on the referenced ServiceAccount; requires OCP 4.17+ (CVE-2026-10609). See troubleshooting for the upgrade-impact remedy.
 |======
 
 === Tuning

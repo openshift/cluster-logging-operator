@@ -146,7 +146,7 @@ func grantWorkloadRBAC(ctx context.Context, c client.Client, users ...string) {
 	}
 	crb := internalruntime.NewClusterRoleBinding("workload-creator-binding",
 		internalruntime.NewClusterRoleRef(role.Name),
-		subjects,
+		subjects...,
 	)
 	Expect(c.Create(ctx, crb)).To(Succeed())
 }

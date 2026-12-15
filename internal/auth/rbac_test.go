@@ -113,7 +113,7 @@ var _ = Describe("PruneMetadataReaderRBAC", func() {
 		legacyUnlabeled := internalruntime.NewClusterRoleBinding(
 			auth.NewMetaDataReaderClusterRoleBinding(namespace, sa).Name,
 			rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "metadata-reader"},
-			[]rbacv1.Subject{{Kind: "ServiceAccount", Name: sa, Namespace: namespace}},
+			rbacv1.Subject{Kind: "ServiceAccount", Name: sa, Namespace: namespace},
 		)
 		Expect(legacyUnlabeled.Labels).To(BeEmpty(), "Exp. this binding to simulate one with no labels at all")
 

@@ -88,9 +88,9 @@ spec:
 			}
 			fakeClient := fake.NewClientBuilder().WithRuntimeObjects(
 				&clf,
-				runtime.NewClusterRoleBinding("collect-app-logs", v1.RoleRef{Name: "collect-application-logs"}, []v1.Subject{sub}),
-				runtime.NewClusterRoleBinding("collect-infra-logs", v1.RoleRef{Name: "collect-infrastructure-logs"}, []v1.Subject{sub}),
-				runtime.NewClusterRoleBinding("collect-audit-logs", v1.RoleRef{Name: "collect-audit-logs"}, []v1.Subject{sub}),
+				runtime.NewClusterRoleBinding("collect-app-logs", v1.RoleRef{Name: "collect-application-logs"}, sub),
+				runtime.NewClusterRoleBinding("collect-infra-logs", v1.RoleRef{Name: "collect-infrastructure-logs"}, sub),
+				runtime.NewClusterRoleBinding("collect-audit-logs", v1.RoleRef{Name: "collect-audit-logs"}, sub),
 				runtime.NewServiceAccount(clf.Namespace, clf.Spec.ServiceAccount.Name),
 				auth.NewSCC(),
 				cm,

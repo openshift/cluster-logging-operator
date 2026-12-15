@@ -30,6 +30,29 @@ func ReconcileRBAC(k8sClient client.Client, rbacName, saNamespace, saName string
 	return ReconcileSCCRBAC(k8sClient, rbacName, saNamespace, saName, owner)
 }
 
+// ReconcileForwarderRBAC reconciles all the RBAC a ClusterLogForwarder's collector needs in one
+// call: the logging-scc grant (every collector needs it, regardless of inputs), the metadata-reader
+// grant (only when the spec has container-source inputs, see specNeedsMetadataReader), and pruning
+// any metadata-reader binding the service account no longer needs. Unlike ReconcileRBAC, the
+// metadata-reader grant here is conditional, so it can't share that function: ReconcileRBAC also
+// backs the LogFileMetricExporter, which always needs metadata-reader and has no forwarder spec to
+// make that decision from.
+func ReconcileForwarderRBAC(k8sClient client.Client, reader client.Reader, forwarder *obs.ClusterLogForwarder, owner metav1.OwnerReference) error {
+	saName := forwarder.Spec.ServiceAccount.Name
+	if err := ReconcileSCCRBAC(k8sClient, forwarder.Name, forwarder.Namespace, saName, owner); err != nil {
+		return fmt.Errorf("reconcile SCC RBAC: %w", err)
+	}
+	if specNeedsMetadataReader(forwarder.Spec) {
+		if err := ReconcileMetadataReaderRBAC(k8sClient, forwarder.Namespace, saName); err != nil {
+			return fmt.Errorf("reconcile metadata-reader RBAC: %w", err)
+		}
+	}
+	if err := PruneMetadataReaderRBAC(k8sClient, reader, forwarder); err != nil {
+		return fmt.Errorf("prune metadata-reader RBAC: %w", err)
+	}
+	return nil
+}
+
 // ReconcileMetadataReaderRBAC binds the cluster-wide metadata-reader ClusterRole to the service
 // account so the collector can enrich logs it reads from the node.
 func ReconcileMetadataReaderRBAC(k8sClient client.Client, saNamespace, saName string) error {
@@ -85,9 +108,12 @@ func ReconcileSCCRBAC(k8sClient client.Client, rbacName, saNamespace, saName str
 // orphaned: a forwarder losing its container-source inputs, a change to spec.serviceAccount.name,
 // and forwarder deletion (CVE-2026-133354 / LOG-10804).
 //
-// Bindings are matched by their subject rather than their name. The name
-// metadata-reader-<namespace>-<sa> is ambiguous: namespace "foo" with account "bar-baz" and
-// namespace "foo-bar" with account "baz" both produce metadata-reader-foo-bar-baz.
+// Candidates are narrowed to bindings carrying the common labels this package stamps on every
+// metadata-reader ClusterRoleBinding it creates (see NewMetaDataReaderClusterRoleBinding), so a
+// binding this code didn't create is never a candidate for deletion. Among those, bindings are
+// matched by their subject rather than their name: the name metadata-reader-<namespace>-<sa> is
+// ambiguous - namespace "foo" with account "bar-baz" and namespace "foo-bar" with account "baz"
+// both produce metadata-reader-foo-bar-baz.
 func PruneMetadataReaderRBAC(k8sClient client.Client, reader client.Reader, forwarder *obs.ClusterLogForwarder) error {
 	namespace := forwarder.Namespace
 	needed, err := serviceAccountsNeedingMetadataReader(k8sClient, namespace, forwarder.Name)
@@ -101,7 +127,10 @@ func PruneMetadataReaderRBAC(k8sClient client.Client, reader client.Reader, forw
 	}
 
 	bindings := &rbacv1.ClusterRoleBindingList{}
-	if err := reader.List(context.TODO(), bindings); err != nil {
+	if err := reader.List(context.TODO(), bindings, client.MatchingLabels{
+		constants.LabelK8sManagedBy: constants.ClusterLoggingOperator,
+		constants.LabelK8sComponent: metadataReaderClusterRoleName,
+	}); err != nil {
 		return err
 	}
 	var errs []error
@@ -173,6 +202,23 @@ func specNeedsMetadataReader(spec obs.ClusterLogForwarderSpec) bool {
 	for _, pipeline := range spec.Pipelines {
 		for _, ref := range pipeline.InputRefs {
 			switch ref {
+			// A pipeline may reference the reserved name "application" or "infrastructure"
+			// directly with no corresponding spec.inputs entry at all - that's the normal,
+			// minimal way to use them, and initialize.MigrateInputs only fills in the default
+			// spec.inputs entry later. HasContainerSource above can't see that case, since it
+			// only looks at spec.inputs as given; this catches it.
+			//
+			// For "infrastructure" specifically, every way a pipeline can reference it by this
+			// reserved name ends up container-inclusive, so "true" is always correct here:
+			//   - No matching spec.inputs entry: MigrateInputs fills in obs.InfrastructureSources,
+			//     which is container+node.
+			//   - A spec.inputs entry named "infrastructure" that explicitly restricts sources
+			//     (e.g. node-only): MigrateInputs unconditionally overwrites it with the same
+			//     container+node default anyway - a reserved name can never be customized this
+			//     way (see init_inputs_test.go "should discard a node-only customization...").
+			// A genuinely node-only infrastructure input is only possible under a different,
+			// non-reserved name, which never reaches this switch - that case is already handled
+			// by HasContainerSource returning false above.
 			case obs.InputTypeApplication.String(), obs.InputTypeInfrastructure.String():
 				return true
 			}
@@ -224,6 +270,11 @@ func NewMetaDataReaderClusterRoleBinding(saNamespace, saName string) *rbacv1.Clu
 			Namespace: saNamespace,
 		},
 	)
+	// The binding has no single owning forwarder (it's shared per namespace+serviceAccount), so
+	// saName stands in as the "instance" - it's what PruneMetadataReaderRBAC can then list by
+	// component to find candidates without scanning every ClusterRoleBinding in the cluster, and
+	// without touching bindings it didn't create.
+	runtime.SetCommonLabels(desired, metadataReaderClusterRoleName, saName, metadataReaderClusterRoleName)
 
 	return desired
 }

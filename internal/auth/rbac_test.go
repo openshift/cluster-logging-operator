@@ -11,6 +11,7 @@ import (
 	auth "github.com/openshift/cluster-logging-operator/internal/auth"
 	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/test"
+	"github.com/openshift/cluster-logging-operator/version"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -28,6 +29,13 @@ var _ = Describe("NewMetaDataReaderClusterRoleBinding", func() {
 kind: ClusterRoleBinding
 metadata:
   name: metadata-reader-openshift-logging-logcollector
+  labels:
+    app.kubernetes.io/name: metadata-reader
+    app.kubernetes.io/instance: logcollector
+    app.kubernetes.io/component: metadata-reader
+    app.kubernetes.io/part-of: cluster-logging
+    app.kubernetes.io/managed-by: cluster-logging-operator
+    app.kubernetes.io/version: ` + version.Version + `
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -121,7 +129,41 @@ var _ = Describe("PruneMetadataReaderRBAC", func() {
 		Entry("when the sibling references a reserved input name only from a pipeline", newForwarder("host-reader", obs.ClusterLogForwarderSpec{
 			Pipelines: []obs.PipelineSpec{{Name: "p", InputRefs: []string{obs.InputTypeApplication.String()}}},
 		})),
+		// A node-only (journal) source alone would not need metadata-reader. But
+		// initialize.MigrateInputs unconditionally overwrites any spec.inputs entry named
+		// "infrastructure" with the full container+node default whenever a pipeline references that
+		// reserved name - the explicit node-only customization here is never actually honored, so
+		// the sibling does need metadata-reader despite what its stored spec appears to say.
+		Entry("when the sibling's reserved-name infrastructure input is customized to node-only", newForwarder("host-reader", obs.ClusterLogForwarderSpec{
+			Inputs: []obs.InputSpec{{
+				Name:           obs.InputTypeInfrastructure.String(),
+				Type:           obs.InputTypeInfrastructure,
+				Infrastructure: &obs.Infrastructure{Sources: []obs.InfrastructureSource{obs.InfrastructureSourceNode}},
+			}},
+			Pipelines: []obs.PipelineSpec{{Name: "p", InputRefs: []string{obs.InputTypeInfrastructure.String()}}},
+		})),
 	)
+
+	It("should remove the shared binding when the only other forwarder's infrastructure input is node-only under a non-reserved name", func() {
+		journalOnly := newForwarder("journal-only", obs.ClusterLogForwarderSpec{
+			Inputs: []obs.InputSpec{{
+				Name:           "my-infra-journal",
+				Type:           obs.InputTypeInfrastructure,
+				Infrastructure: &obs.Infrastructure{Sources: []obs.InfrastructureSource{obs.InfrastructureSourceNode}},
+			}},
+			Pipelines: []obs.PipelineSpec{{Name: "p", InputRefs: []string{"my-infra-journal"}}},
+		})
+		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(
+			auth.NewMetaDataReaderClusterRoleBinding(namespace, sa),
+			receiver,
+			journalOnly,
+		).Build()
+
+		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, receiver)).To(Succeed())
+
+		Expect(apierrors.IsNotFound(k8sClient.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{}))).To(BeTrue(),
+			"Exp. a node-only infrastructure input under a non-reserved name to never need metadata-reader")
+	})
 
 	It("should remove the shared binding when the only other forwarder needing it is itself being deleted", func() {
 		deleting := newForwarder("host-reader", obs.ClusterLogForwarderSpec{

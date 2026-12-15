@@ -156,6 +156,18 @@ var _ = Describe("Factory#Daemonset", func() {
 						FieldRef: &v1.ObjectFieldSelector{
 							APIVersion: "v1", FieldPath: "status.podIP"}}}))
 			})
+			It("should use a hostPath data dir for a daemonset", func() {
+				var dataDir *v1.Volume
+				for i := range podSpec.Volumes {
+					if podSpec.Volumes[i].Name == common.DataDir {
+						dataDir = &podSpec.Volumes[i]
+					}
+				}
+				Expect(dataDir).ToNot(BeNil())
+				Expect(dataDir.EmptyDir).To(BeNil())
+				Expect(dataDir.HostPath).ToNot(BeNil())
+				Expect(dataDir.HostPath.Path).To(Equal(vector.GetDataPath(constants.OpenshiftNS, factory.ResourceNames.ForwarderName)))
+			})
 			It("should set a security context", func() {
 				Expect(collector.SecurityContext).To(Equal(&v1.SecurityContext{
 					Capabilities: &v1.Capabilities{
@@ -596,6 +608,22 @@ var _ = Describe("Factory#Deployment", func() {
 					ValueFrom: &v1.EnvVarSource{
 						FieldRef: &v1.ObjectFieldSelector{
 							APIVersion: "v1", FieldPath: "status.podIP"}}}))
+			})
+			It("should not apply the spc_t security context for a deployment", func() {
+				if collector.SecurityContext != nil {
+					Expect(collector.SecurityContext.SELinuxOptions).To(BeNil())
+				}
+			})
+			It("should use an emptyDir data dir for a deployment", func() {
+				var dataDir *v1.Volume
+				for i := range podSpec.Volumes {
+					if podSpec.Volumes[i].Name == common.DataDir {
+						dataDir = &podSpec.Volumes[i]
+					}
+				}
+				Expect(dataDir).ToNot(BeNil())
+				Expect(dataDir.EmptyDir).ToNot(BeNil())
+				Expect(dataDir.HostPath).To(BeNil())
 			})
 			It("should not set security context", func() {
 				Expect(collector.SecurityContext).ToNot(Equal(&v1.SecurityContext{

@@ -104,44 +104,39 @@ func validateServiceAccountPermissions(k8sClient client.Client, inputTypes sets.
 	return nil
 }
 
+// gatherPipelineInputs returns the log types the forwarder requires permission to collect.
+// It evaluates all declared inputs, including ones not referenced by a pipeline (they generate
+// collector sources, so they are always collected); initializers run before validation and
+// materialize reserved input names referenced by pipelines. HTTP receivers require audit and
+// syslog receivers require infrastructure, given these are the expected log types from those
+// receivers.
 func gatherPipelineInputs(clf obs.ClusterLogForwarder) sets.String {
-	inputRefs := sets.NewString()
 	inputTypes := sets.NewString()
-
-	// Collect inputs from clf pipelines
-	for _, pipeline := range clf.Spec.Pipelines {
-		for _, input := range pipeline.InputRefs {
-			inputRefs.Insert(input)
-			if internalobs.ReservedInputTypes.Has(input) {
-				inputTypes.Insert(input)
-			}
-		}
-	}
 	for _, input := range clf.Spec.Inputs {
-
-		if inputRefs.Has(input.Name) {
-			switch input.Type {
-			case obs.InputTypeApplication:
-				inputTypes.Insert(string(obs.InputTypeApplication))
-				// Check if infra namespaces are spec'd
-				if input.Application != nil && len(input.Application.Includes) > 0 {
-					for _, in := range input.Application.Includes {
-						if infraNamespaces.MatchString(in.Namespace) {
-							inputTypes.Insert(string(obs.InputTypeInfrastructure))
-						}
+		switch input.Type {
+		case obs.InputTypeApplication:
+			inputTypes.Insert(string(obs.InputTypeApplication))
+			// Check if infra namespaces are spec'd
+			if input.Application != nil {
+				for _, in := range input.Application.Includes {
+					if infraNamespaces.MatchString(in.Namespace) {
+						inputTypes.Insert(string(obs.InputTypeInfrastructure))
 					}
 				}
-			case obs.InputTypeInfrastructure:
-				inputTypes.Insert(string(obs.InputTypeInfrastructure))
-			case obs.InputTypeAudit:
+			}
+		case obs.InputTypeInfrastructure:
+			inputTypes.Insert(string(obs.InputTypeInfrastructure))
+		case obs.InputTypeAudit:
+			inputTypes.Insert(string(obs.InputTypeAudit))
+		case obs.InputTypeReceiver:
+			if input.Receiver == nil {
+				continue
+			}
+			switch input.Receiver.Type {
+			case obs.ReceiverTypeHTTP:
 				inputTypes.Insert(string(obs.InputTypeAudit))
-			case obs.InputTypeReceiver:
-				if input.Receiver.Type == obs.ReceiverTypeHTTP {
-					inputTypes.Insert(string(obs.InputTypeAudit))
-				}
-				if input.Receiver.Type == obs.ReceiverTypeSyslog {
-					inputTypes.Insert(string(obs.InputTypeInfrastructure))
-				}
+			case obs.ReceiverTypeSyslog:
+				inputTypes.Insert(string(obs.InputTypeInfrastructure))
 			}
 		}
 	}

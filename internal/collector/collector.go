@@ -53,7 +53,7 @@ const (
 	tmpPath                                    = "/tmp"
 )
 
-type Visitor func(collector *v1.Container, podSpec *v1.PodSpec, resNames *factory.ForwarderResourceNames, namespace, logLevel string)
+type Visitor func(collector *v1.Container, podSpec *v1.PodSpec, resNames *factory.ForwarderResourceNames, namespace, logLevel string, useHostPathDataDir bool)
 type CommonLabelVisitor func(o runtime.Object)
 type PodLabelVisitor func(o runtime.Object)
 
@@ -212,7 +212,7 @@ func (f *Factory) NewPodSpec(trustedCABundle *v1.ConfigMap, spec obs.ClusterLogF
 
 	addTrustedCABundle(collector, podSpec, trustedCABundle)
 
-	f.Visit(collector, podSpec, f.ResourceNames, namespace, LogLevel(f.annotations))
+	f.Visit(collector, podSpec, f.ResourceNames, namespace, LogLevel(f.annotations), f.isDaemonset)
 
 	podSpec.Containers = []v1.Container{
 		*collector,

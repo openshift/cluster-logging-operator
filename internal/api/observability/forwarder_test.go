@@ -93,24 +93,30 @@ var _ = Describe("[internal][api][observability]", func() {
 			}
 		})
 
-		It("should not be a deployment if the annotation does not enable the feature", func() {
+		It("should be a deployment when all declared inputs are receivers", func() {
+			forwarder.Spec.Inputs = []obs.InputSpec{
+				{Type: obs.InputTypeReceiver},
+				{Type: obs.InputTypeReceiver},
+			}
+			Expect(DeployAsDeployment(forwarder)).To(BeTrue())
+		})
+		It("should be a deployment when all declared inputs are receivers and an output uses AtLeastOnce delivery", func() {
+			forwarder.Spec.Inputs = []obs.InputSpec{{Type: obs.InputTypeReceiver}}
+			forwarder.Spec.Outputs = []obs.OutputSpec{{
+				Name: "out",
+				Type: obs.OutputTypeHTTP,
+				HTTP: &obs.HTTP{
+					Tuning: &obs.HTTPTuningSpec{BaseOutputTuningSpec: obs.BaseOutputTuningSpec{DeliveryMode: obs.DeliveryModeAtLeastOnce}},
+				},
+			}}
+			Expect(DeployAsDeployment(forwarder)).To(BeTrue())
+		})
+		It("should not be a deployment when any declared input is not a receiver", func() {
 			Expect(DeployAsDeployment(forwarder)).To(BeFalse())
 		})
-
-		Context("when the forwarder is annotated to enable the feature", func() {
-			BeforeEach(func() {
-				forwarder.Annotations = map[string]string{constants.AnnotationEnableCollectorAsDeployment: "true"}
-			})
-			It("should be true when there are only receiver inputs", func() {
-				forwarder.Spec.Inputs = []obs.InputSpec{
-					{Type: obs.InputTypeReceiver},
-					{Type: obs.InputTypeReceiver},
-				}
-				Expect(DeployAsDeployment(forwarder)).To(BeTrue())
-			})
-			It("should be false when there are more then just receiver inputs", func() {
-				Expect(DeployAsDeployment(forwarder)).To(BeFalse())
-			})
+		It("should not be a deployment when there are no inputs", func() {
+			forwarder.Spec.Inputs = nil
+			Expect(DeployAsDeployment(forwarder)).To(BeFalse())
 		})
 	})
 })

@@ -1,6 +1,7 @@
 package deployment
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/constants"
 	framework "github.com/openshift/cluster-logging-operator/test/framework/e2e"
 	apps "k8s.io/api/apps/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -24,14 +27,13 @@ var _ = Describe("Test collector deployment type", func() {
 		receiverName = "http-audit"
 	)
 	var (
-		err                  error
-		forwarder            *obs.ClusterLogForwarder
-		forwarderName        = "my-forwarder"
-		deploymentAnnotation = map[string]string{constants.AnnotationEnableCollectorAsDeployment: "true"}
-		fluentDeployment     *apps.Deployment
-		deployNS             string
-		e2e                  = framework.NewE2ETestFramework()
-		serviceAccount       *corev1.ServiceAccount
+		err              error
+		forwarder        *obs.ClusterLogForwarder
+		forwarderName    = "my-forwarder"
+		fluentDeployment *apps.Deployment
+		deployNS         string
+		e2e              = framework.NewE2ETestFramework()
+		serviceAccount   *corev1.ServiceAccount
 	)
 
 	Describe("with vector collector", func() {
@@ -55,7 +57,6 @@ var _ = Describe("Test collector deployment type", func() {
 
 			forwarder = obsruntime.NewClusterLogForwarder(deployNS, forwarderName, runtime.Initialize, func(clf *obs.ClusterLogForwarder) {
 				clf.Spec.ServiceAccount.Name = serviceAccount.Name
-				clf.Annotations = deploymentAnnotation
 				clf.Spec.Inputs = []obs.InputSpec{
 					{
 						Name: receiverName,
@@ -100,9 +101,25 @@ var _ = Describe("Test collector deployment type", func() {
 			})
 		})
 
-		It("should be a deployment when annotated and http receiver is the only input", func() {
+		// verifyReceiverOnlyDeployment asserts the collector runs as a Deployment, holds no
+		// metadata-reader or SCC RBAC, and that logs are forwarded end-to-end
+		verifyReceiverOnlyDeployment := func() {
 			Expect(e2e.CreateObservabilityClusterLogForwarder(forwarder)).To(Succeed(), "Exp. to create instance of ClusterLogForwarder")
 			Expect(e2e.WaitForDeployment(forwarder.Namespace, forwarder.Name, 5*time.Second, 3*time.Minute)).To(Succeed(), "Exp. the collector to deploy as a deployment")
+
+			ctx := context.TODO()
+			_, err := e2e.KubeClient.AppsV1().DaemonSets(forwarder.Namespace).Get(ctx, forwarder.Name, metav1.GetOptions{})
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "Exp. no DaemonSet for a receiver-only collector")
+
+			crbName := fmt.Sprintf("metadata-reader-%s-%s", deployNS, serviceAccount.Name)
+			_, err = e2e.KubeClient.RbacV1().ClusterRoleBindings().Get(ctx, crbName, metav1.GetOptions{})
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "Exp. no metadata-reader ClusterRoleBinding")
+
+			sccRoleName := fmt.Sprintf("%s-%s-scc", forwarderName, serviceAccount.Name)
+			_, err = e2e.KubeClient.RbacV1().Roles(deployNS).Get(ctx, sccRoleName, metav1.GetOptions{})
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "Exp. no SCC Role")
+			_, err = e2e.KubeClient.RbacV1().RoleBindings(deployNS).Get(ctx, fmt.Sprintf("%s-scc", forwarderName), metav1.GetOptions{})
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "Exp. no SCC RoleBinding")
 
 			logStore := e2e.LogStores[fluentDeployment.GetName()]
 			Expect(logStore.HasAuditLogs(framework.DefaultWaitForLogsTimeout)).To(BeTrue(), "exp. to find some audit logs")
@@ -118,6 +135,17 @@ var _ = Describe("Test collector deployment type", func() {
 			message, ok := auditLogs["log_message"]
 			Expect(ok).To(BeTrue())
 			Expect(message).To(Not(BeEmpty()))
+		}
+
+		It("should be a deployment when http receiver is the only input", func() {
+			verifyReceiverOnlyDeployment()
+		})
+
+		When("an output is tuned for AtLeastOnce delivery", func() {
+			It("should still be a deployment without metadata-reader or SCC RBAC", func() {
+				forwarder.Spec.Outputs[0].HTTP.Tuning = &obs.HTTPTuningSpec{BaseOutputTuningSpec: obs.BaseOutputTuningSpec{DeliveryMode: obs.DeliveryModeAtLeastOnce}}
+				verifyReceiverOnlyDeployment()
+			})
 		})
 
 		AfterEach(func() {

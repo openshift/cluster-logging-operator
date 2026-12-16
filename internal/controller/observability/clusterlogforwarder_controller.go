@@ -34,10 +34,16 @@ import (
 	"k8s.io/utils/set"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 const (
 	loggerName = "controller.observability"
+
+	// clusterScopedResourcesFinalizer keeps a ClusterLogForwarder around until
+	// cleanupClusterScopedResources has removed the cluster-scoped resources it owns (e.g. the
+	// metadata-reader ClusterRoleBinding), which normal garbage collection cannot reclaim.
+	clusterScopedResourcesFinalizer = "observability.openshift.io/cluster-scoped-resources"
 )
 
 var (
@@ -77,12 +83,29 @@ func (r *ClusterLogForwarderReconciler) Reconcile(_ context.Context, req ctrl.Re
 	}
 
 	if cxt.Forwarder.DeletionTimestamp != nil {
-		// Resource is being deleted, clean up cluster-scoped resources
-		if err := cleanupClusterScopedResources(cxt); err != nil {
-			log.V(3).Error(err, "Failed to cleanup cluster-scoped resources")
-			return defaultRequeue, err
+		// The finalizer keeps the forwarder around until cleanup succeeds, so a failure here
+		// must not remove it - the forwarder stays and this runs again on the next reconcile.
+		if controllerutil.ContainsFinalizer(cxt.Forwarder, clusterScopedResourcesFinalizer) {
+			if err := cleanupClusterScopedResources(cxt); err != nil {
+				log.V(3).Error(err, "Failed to cleanup cluster-scoped resources")
+				return defaultRequeue, err
+			}
+			patch := client.MergeFrom(cxt.Forwarder.DeepCopy())
+			controllerutil.RemoveFinalizer(cxt.Forwarder, clusterScopedResourcesFinalizer)
+			// Removing the last finalizer lets Kubernetes complete the deletion as part of this
+			// same call, so a NotFound here means it already did - not a failure to retry.
+			if err := cxt.Client.Patch(context.TODO(), cxt.Forwarder, patch); client.IgnoreNotFound(err) != nil {
+				return defaultRequeue, err
+			}
 		}
 		return defaultRequeue, nil
+	}
+
+	patch := client.MergeFrom(cxt.Forwarder.DeepCopy())
+	if controllerutil.AddFinalizer(cxt.Forwarder, clusterScopedResourcesFinalizer) {
+		if err := cxt.Client.Patch(context.TODO(), cxt.Forwarder, patch); err != nil {
+			return defaultRequeue, err
+		}
 	}
 
 	removeStaleStatuses(cxt.Forwarder)
@@ -153,7 +176,12 @@ func RemoveStaleWorkload(k8Client client.Client, forwarder *obsv1.ClusterLogForw
 func cleanupClusterScopedResources(context internalcontext.ForwarderContext) error {
 	resourceNames := factory.ResourceNames(*context.Forwarder)
 	// Delete the metrics auth ClusterRoleBinding (NotFound errors are ignored by DeleteMetricsAuthRBAC)
-	return auth.DeleteMetricsAuthRBAC(context.Client, resourceNames.MetricsAuthClusterRoleBinding)
+	if err := auth.DeleteMetricsAuthRBAC(context.Client, resourceNames.MetricsAuthClusterRoleBinding); err != nil {
+		return err
+	}
+	// A namespaced owner cannot own the cluster-scoped metadata-reader binding, so garbage
+	// collection never reclaims it and the cluster-wide grant would outlive the forwarder.
+	return auth.PruneMetadataReaderRBAC(context.Client, context.Reader, context.Forwarder)
 }
 
 func MapSecrets(k8Client client.Client, namespace string, inputs internalobs.Inputs, outputs internalobs.Outputs) (secretMap map[string]*corev1.Secret, err error) {

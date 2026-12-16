@@ -215,11 +215,18 @@ fmt:
 # Do all code/CRD generation at once, with timestamp file to check out-of-date.
 GEN_TIMESTAMP=.target/codegen
 generate: $(GEN_TIMESTAMP)
-$(GEN_TIMESTAMP): $(shell find api -name '*.go')  $(OPERATOR_SDK) $(CONTROLLER_GEN) $(KUSTOMIZE) .target
+$(GEN_TIMESTAMP): $(shell find api internal/controller -name '*.go')  $(OPERATOR_SDK) $(CONTROLLER_GEN) $(KUSTOMIZE) .target
 	@$(CONTROLLER_GEN) object paths="./api/observability/..."
 	@$(CONTROLLER_GEN) object paths="./api/logging/v1alpha1"
-	@$(CONTROLLER_GEN) crd:crdVersions=v1 rbac:roleName=cluster-logging-operator paths="./api/observability/..." output:crd:artifacts:config=config/crd/bases
-	@$(CONTROLLER_GEN) crd:crdVersions=v1 rbac:roleName=cluster-logging-operator paths="./api/logging/v1alpha1" output:crd:artifacts:config=config/crd/bases
+	@$(CONTROLLER_GEN) crd:crdVersions=v1 paths="./api/observability/..." output:crd:artifacts:config=config/crd/bases
+	@$(CONTROLLER_GEN) crd:crdVersions=v1 paths="./api/logging/v1alpha1" output:crd:artifacts:config=config/crd/bases
+	@$(CONTROLLER_GEN) rbac:roleName=cluster-logging-operator paths="./internal/controller/..."
+	@# Some rbac markers are namespace-scoped, so controller-gen also emits a namespaced Role as
+	@# a second document in the same file. That Role is already separately maintained as
+	@# config/rbac/operator_namespace_role.yaml (needed for non-OLM, plain-kustomize installs
+	@# that never read the CSV's permissions), so drop the duplicate here to avoid an unbound,
+	@# inert extra Role showing up in the bundle.
+	@awk 'BEGIN{c=0} /^---$$/{c++; if(c==2) exit} {print}' config/rbac/role.yaml > config/rbac/role.yaml.tmp && mv config/rbac/role.yaml.tmp config/rbac/role.yaml
 	printf 'package version\n\nvar Version = "%s"\n' "$(or $(CI_CONTAINER_VERSION),$(VERSION))" > version/version.go
 	@$(MAKE) fmt
 	@touch $@

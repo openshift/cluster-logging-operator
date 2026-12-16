@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"context"
+	"fmt"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/ginkgo/extensions/table"
@@ -17,6 +18,7 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 var _ = Describe("NewMetaDataReaderClusterRoleBinding", func() {
@@ -135,6 +137,25 @@ var _ = Describe("PruneMetadataReaderRBAC", func() {
 	It("should be a no-op when nothing was granted", func() {
 		k8sClient = fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(receiver).Build()
 		Expect(auth.PruneMetadataReaderRBAC(k8sClient, k8sClient, receiver)).To(Succeed())
+	})
+
+	It("should not list ClusterLogForwarders scoped to a specific namespace", func() {
+		// controller-runtime v0.17.1's multi-namespace cache only recognizes its configured
+		// namespace key, which is "" under WATCH_NAMESPACE="" (the standard all-namespaces
+		// install) - any List scoped to a specific namespace on that cache errors out.
+		base := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(receiver).Build()
+		noNamespacedListClient := interceptor.NewClient(base, interceptor.Funcs{
+			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				listOpts := client.ListOptions{}
+				listOpts.ApplyOptions(opts)
+				if listOpts.Namespace != "" {
+					return fmt.Errorf("unable to list: %v because of unknown namespace for the cache", listOpts.Namespace)
+				}
+				return c.List(ctx, list, opts...)
+			},
+		})
+
+		Expect(auth.PruneMetadataReaderRBAC(noNamespacedListClient, noNamespacedListClient, receiver)).To(Succeed())
 	})
 
 	DescribeTable("should keep the shared metadata-reader binding when a forwarder sharing the service account still needs host access",

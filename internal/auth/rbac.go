@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 
 	"github.com/openshift/cluster-logging-operator/internal/reconcile"
@@ -88,8 +90,7 @@ func NewMetricsAuthClusterRoleBinding(name, saNamespace, saName string) *rbacv1.
 
 // NewMetaDataReaderClusterRoleBinding stubs a clusterrolebinding to allow reading of pod metadata (i.e. labels)
 func NewMetaDataReaderClusterRoleBinding(saNamespace, saName string) *rbacv1.ClusterRoleBinding {
-	name := fmt.Sprintf("metadata-reader-%s-%s", saNamespace, saName)
-	desired := runtime.NewClusterRoleBinding(name,
+	desired := runtime.NewClusterRoleBinding(MetaDataReaderClusterRoleBindingName(saNamespace, saName),
 		rbacv1.RoleRef{
 			APIGroup: rbacv1.GroupName,
 			Kind:     "ClusterRole",
@@ -103,6 +104,26 @@ func NewMetaDataReaderClusterRoleBinding(saNamespace, saName string) *rbacv1.Clu
 	)
 
 	return desired
+}
+
+// MetaDataReaderClusterRoleBindingName returns a deterministic, collision-free name for the
+// metadata-reader ClusterRoleBinding of a service account. A hash of the full identity is
+// appended so that neither a dash in a name (namespace "foo" with account "bar-baz" and
+// namespace "foo-bar" with account "baz" both read as metadata-reader-foo-bar-baz) nor
+// truncation to respect the 253-character DNS subdomain limit for object names can make two
+// different service accounts share one binding name.
+func MetaDataReaderClusterRoleBindingName(saNamespace, saName string) string {
+	const (
+		prefix  = "metadata-reader-"
+		maxName = 253 // RFC 1123 DNS subdomain limit for object names
+	)
+	sum := sha256.Sum256([]byte(saNamespace + "/" + saName))
+	suffix := "-" + hex.EncodeToString(sum[:])[:12]
+	readable := saNamespace + "-" + saName
+	if budget := maxName - len(prefix) - len(suffix); len(readable) > budget {
+		readable = readable[:budget]
+	}
+	return prefix + readable + suffix
 }
 
 func NewServiceAccountSCCRole(namespace, name, saName string, owner metav1.OwnerReference) *rbacv1.Role {

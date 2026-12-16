@@ -2,7 +2,6 @@ package apiaudit
 
 import (
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	log "github.com/ViaQ/logerr/v2/log/static"
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/api/transforms"
+	"github.com/openshift/cluster-logging-operator/internal/generator/vector/helpers"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	auditv1 "k8s.io/apiserver/pkg/apis/audit/v1"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -66,7 +66,7 @@ var policyVRLTemplateStr string
 // - Go templates and VRL both use "." to mean the current object, read carefully.
 // - Go templates and VRL both use {{foo}} for substitution, this can be quoted as {{"{{"}}foo{{"}}"}} if you want VRL substitution.
 var policyVRLTemplate = template.Must(template.New("policy VRL").Funcs(template.FuncMap{
-	"json":         func(v any) (string, error) { b, err := json.Marshal(v); return string(b), err },
+	"json":         helpers.MarshalVRL,
 	"vsub":         func(v any) string { return fmt.Sprintf("{{%v}}", v) },
 	"matchAny":     matchAny,
 	"matchAnyPath": matchAnyPath,

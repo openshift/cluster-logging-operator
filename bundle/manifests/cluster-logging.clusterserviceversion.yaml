@@ -82,7 +82,7 @@ metadata:
     categories: OpenShift Optional, Logging & Tracing, Observability
     certified: "false"
     containerImage: quay.io/openshift-logging/cluster-logging-operator:latest
-    createdAt: "2026-09-11T18:19:14Z"
+    createdAt: "2026-12-16T12:55:51Z"
     description: The Red Hat OpenShift Logging Operator for OCP provides a means for
       configuring and managing log collection and forwarding.
     features.operators.openshift.io/cnf: "false"
@@ -2496,6 +2496,39 @@ spec:
           verbs:
           - create
         - apiGroups:
+          - ""
+          resources:
+          - configmaps
+          - services
+          verbs:
+          - create
+          - delete
+          - get
+          - list
+          - update
+          - watch
+        - apiGroups:
+          - ""
+          resources:
+          - namespaces
+          - nodes
+          - pods
+          - serviceaccounts
+          - serviceaccounts/finalizers
+          verbs:
+          - get
+          - list
+          - watch
+        - apiGroups:
+          - ""
+          resources:
+          - secrets
+          verbs:
+          - create
+          - get
+          - list
+          - watch
+        - apiGroups:
           - admissionregistration.k8s.io
           resources:
           - validatingadmissionpolicies
@@ -2514,12 +2547,12 @@ spec:
           - daemonsets
           - deployments
           verbs:
+          - create
+          - delete
           - get
           - list
-          - watch
-          - create
           - update
-          - delete
+          - watch
         - apiGroups:
           - authorization.k8s.io
           resources:
@@ -2531,13 +2564,6 @@ spec:
           resources:
           - apiservers
           - clusterversions
-          verbs:
-          - get
-          - list
-          - watch
-        - apiGroups:
-          - config.openshift.io
-          resources:
           - infrastructures
           - proxies
           verbs:
@@ -2545,52 +2571,12 @@ spec:
           - list
           - watch
         - apiGroups:
-          - ""
+          - hypershift.openshift.io
           resources:
-          - configmaps
-          - services
+          - hostedcontrolplanes
           verbs:
           - get
           - list
-          - watch
-          - create
-          - update
-          - delete
-        - apiGroups:
-          - ""
-          resources:
-          - serviceaccounts
-          - serviceaccounts/finalizers
-          verbs:
-          - get
-          - list
-          - watch
-        - apiGroups:
-          - ""
-          resources:
-          - secrets
-          verbs:
-          - get
-          - list
-          - watch
-          - create
-        - apiGroups:
-          - ""
-          resources:
-          - namespaces
-          verbs:
-          - get
-          - list
-          - watch
-        - apiGroups:
-          - ""
-          resources:
-          - pods
-          - nodes
-          verbs:
-          - get
-          - list
-          - watch
         - apiGroups:
           - logging.openshift.io
           resources:
@@ -2610,22 +2596,22 @@ spec:
           resources:
           - servicemonitors
           verbs:
+          - create
           - get
           - list
-          - watch
-          - create
           - update
+          - watch
         - apiGroups:
           - networking.k8s.io
           resources:
           - networkpolicies
           verbs:
+          - create
+          - delete
           - get
           - list
-          - watch
-          - create
           - update
-          - delete
+          - watch
         - apiGroups:
           - observability.openshift.io
           resources:
@@ -2633,6 +2619,8 @@ spec:
           verbs:
           - get
           - list
+          - patch
+          - update
           - watch
         - apiGroups:
           - observability.openshift.io
@@ -2646,25 +2634,15 @@ spec:
           - rbac.authorization.k8s.io
           resources:
           - clusterrolebindings
-          verbs:
-          - get
-          - list
-          - watch
-          - create
-          - update
-          - delete
-        - apiGroups:
-          - rbac.authorization.k8s.io
-          resources:
-          - roles
           - rolebindings
+          - roles
           verbs:
+          - create
+          - delete
           - get
           - list
-          - watch
-          - create
           - update
-          - delete
+          - watch
         - apiGroups:
           - scheduling.k8s.io
           resources:
@@ -2687,13 +2665,6 @@ spec:
           - get
           - update
           - use
-        - apiGroups:
-          - hypershift.openshift.io
-          resources:
-          - hostedcontrolplanes
-          verbs:
-          - list
-          - get
         serviceAccountName: cluster-logging-operator
       deployments:
       - name: cluster-logging-operator

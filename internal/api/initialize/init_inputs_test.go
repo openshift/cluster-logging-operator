@@ -103,6 +103,35 @@ var _ = Describe("migrateInputs", func() {
 			inputs := internalobs.Inputs(result.Spec.Inputs).Map()
 			Expect(inputs[string(obs.InputTypeApplication)]).To(Equal(obs.InputSpec{Name: string(obs.InputTypeApplication), Application: &obs.Application{}, Type: obs.InputTypeApplication}))
 		})
+
+		// internal/auth.specNeedsMetadataReader relies on a bare reference to "infrastructure"
+		// always resolving to the container-inclusive default, precisely because this override
+		// discards any narrower customization (e.g. node-only) written under the reserved name.
+		It("should discard a node-only customization and replace it with the full default sources", func() {
+			spec := obs.ClusterLogForwarder{
+				Spec: obs.ClusterLogForwarderSpec{
+					Inputs: []obs.InputSpec{
+						{
+							Name: string(obs.InputTypeInfrastructure),
+							Type: obs.InputTypeInfrastructure,
+							Infrastructure: &obs.Infrastructure{
+								Sources: []obs.InfrastructureSource{obs.InfrastructureSourceNode},
+							},
+						},
+					},
+					Pipelines: []obs.PipelineSpec{
+						{InputRefs: []string{string(obs.InputTypeInfrastructure)}},
+					},
+				},
+			}
+			result := MigrateInputs(spec, initContext)
+			Expect(result.Spec.Inputs).To(HaveLen(1))
+			inputs := internalobs.Inputs(result.Spec.Inputs).Map()
+			Expect(inputs[string(obs.InputTypeInfrastructure)]).To(Equal(obs.InputSpec{
+				Name: string(obs.InputTypeInfrastructure), Type: obs.InputTypeInfrastructure,
+				Infrastructure: &obs.Infrastructure{Sources: obs.InfrastructureSources},
+			}), "Exp. the node-only customization to be discarded in favor of the full default")
+		})
 	})
 
 	Context("for receiver inputs", func() {

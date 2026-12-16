@@ -2650,6 +2650,8 @@ spec:
           - get
           - list
           - watch
+          - update
+          - patch
         - apiGroups:
           - observability.openshift.io
           resources:

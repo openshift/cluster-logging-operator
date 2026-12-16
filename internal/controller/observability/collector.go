@@ -63,9 +63,10 @@ func ReconcileCollector(context internalcontext.ForwarderContext, pollInterval, 
 		options[framework.OptionServiceAccountTokenSecretName] = resourceNames.ServiceAccountTokenSecret
 	}
 
-	// Add roles to ServiceAccount to allow the collector to read from the node
-	if err = auth.ReconcileRBAC(context.Client, context.Forwarder.Name, context.Forwarder.Namespace, context.Forwarder.Spec.ServiceAccount.Name, ownerRef); err != nil {
-		log.V(3).Error(err, "auth.ReconcileRBAC")
+	// Grants metadata-reader only to forwarders with container-source inputs, and prunes bindings
+	// no longer needed (CVE-2026-133354 / LOG-10804, LOG-10824).
+	if err = auth.ReconcileForwarderRBAC(context.Client, context.Reader, context.Forwarder, ownerRef); err != nil {
+		log.V(3).Error(err, "auth.ReconcileForwarderRBAC")
 		return
 	}
 

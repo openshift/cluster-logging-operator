@@ -2,9 +2,41 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  creationTimestamp: null
   name: cluster-logging-operator
 rules:
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  - services
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  - nodes
+  - pods
+  - serviceaccounts
+  - serviceaccounts/finalizers
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+  - get
+  - list
+  - watch
 - apiGroups:
   - admissionregistration.k8s.io
   resources:
@@ -24,12 +56,12 @@ rules:
   - daemonsets
   - deployments
   verbs:
+  - create
+  - delete
   - get
   - list
-  - watch
-  - create
   - update
-  - delete
+  - watch
 - apiGroups:
   - authorization.k8s.io
   resources:
@@ -41,13 +73,6 @@ rules:
   resources:
   - apiservers
   - clusterversions
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - config.openshift.io
-  resources:
   - infrastructures
   - proxies
   verbs:
@@ -55,52 +80,12 @@ rules:
   - list
   - watch
 - apiGroups:
-  - ""
+  - hypershift.openshift.io
   resources:
-  - configmaps
-  - services
+  - hostedcontrolplanes
   verbs:
   - get
   - list
-  - watch
-  - create
-  - update
-  - delete
-- apiGroups:
-  - ""
-  resources:
-  - serviceaccounts
-  - serviceaccounts/finalizers
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - ""
-  resources:
-  - secrets
-  verbs:
-  - get
-  - list
-  - watch
-  - create
-- apiGroups:
-  - ""
-  resources:
-  - namespaces
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - ""
-  resources:
-  - pods
-  - nodes
-  verbs:
-  - get
-  - list
-  - watch
 - apiGroups:
   - logging.openshift.io
   resources:
@@ -120,22 +105,22 @@ rules:
   resources:
   - servicemonitors
   verbs:
+  - create
   - get
   - list
-  - watch
-  - create
   - update
+  - watch
 - apiGroups:
   - networking.k8s.io
   resources:
   - networkpolicies
   verbs:
+  - create
+  - delete
   - get
   - list
-  - watch
-  - create
   - update
-  - delete
+  - watch
 - apiGroups:
   - observability.openshift.io
   resources:
@@ -143,9 +128,9 @@ rules:
   verbs:
   - get
   - list
-  - watch
-  - update
   - patch
+  - update
+  - watch
 - apiGroups:
   - observability.openshift.io
   resources:
@@ -158,25 +143,15 @@ rules:
   - rbac.authorization.k8s.io
   resources:
   - clusterrolebindings
-  verbs:
-  - get
-  - list
-  - watch
-  - create
-  - update
-  - delete
-- apiGroups:
-  - rbac.authorization.k8s.io
-  resources:
-  - roles
   - rolebindings
+  - roles
   verbs:
+  - create
+  - delete
   - get
   - list
-  - watch
-  - create
   - update
-  - delete
+  - watch
 - apiGroups:
   - scheduling.k8s.io
   resources:
@@ -191,18 +166,11 @@ rules:
   - create
 - apiGroups:
   - security.openshift.io
-  resources:
-  - securitycontextconstraints
   resourceNames:
   - logging-scc
+  resources:
+  - securitycontextconstraints
   verbs:
   - get
   - update
   - use
-- apiGroups:
-  - hypershift.openshift.io
-  resources:
-  - hostedcontrolplanes
-  verbs:
-  - list
-  - get

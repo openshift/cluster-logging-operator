@@ -6,7 +6,8 @@ package controller
 // +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=create;delete;get;list;patch;update;watch
 // +kubebuilder:rbac:groups=apps,resources=deployments;daemonsets,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups=authorization.k8s.io,resources=subjectaccessreviews,verbs=create
-// +kubebuilder:rbac:groups=config.openshift.io,resources=proxies;infrastructures,verbs=get;list;watch
+// +kubebuilder:rbac:groups=config.openshift.io,resources=apiservers;proxies;infrastructures,verbs=get;list;watch
+// +kubebuilder:rbac:groups=hypershift.openshift.io,resources=hostedcontrolplanes,verbs=get;list
 // +kubebuilder:rbac:groups=core,resources=configmaps;services,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups=core,resources=namespaces,verbs=get;list;watch
 // +kubebuilder:rbac:groups=core,resources=pods;nodes,verbs=get;list;watch
@@ -14,7 +15,6 @@ package controller
 // +kubebuilder:rbac:groups=core,resources=serviceaccounts;serviceaccounts/finalizers,verbs=create,namespace=openshift-logging
 // +kubebuilder:rbac:groups=core,resources=serviceaccounts;serviceaccounts/finalizers,verbs=update,resourceNames=logfilesmetricexporter,namespace=openshift-logging
 // +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create
-// +kubebuilder:rbac:groups=core,namespaces,verbs=get;list;watch
 // +kubebuilder:rbac:groups=logging.openshift.io,resources=logfilemetricexporters,verbs=get;list;watch
 // +kubebuilder:rbac:groups=logging.openshift.io,resources=logfilemetricexporters/status,verbs=update
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update

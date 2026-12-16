@@ -1050,7 +1050,7 @@ Type:: object
 [options="header"]
 |======================
 |Property|Type|Description
-|maxMessageSize|object|  MaxMessageSize  The maximum message length in bytes that a single log event can be when all partial log lines are merged.  Messages exceeding this limit are dropped.
+|maxMessageSize|object|  MaxMessageSize  The maximum message length in bytes that a single log event can be when all partial log lines are merged.  Messages exceeding this limit are truncated. Defaults to 256Ki when not specified. Must not exceed 126Mi; values above this maximum are rejected.
 |rateLimitPerContainer|object|  RateLimitPerContainer is the limit applied to each container by this input. This limit is applied per collector deployment. Log records exceeding the rate limit are dropped.
 |======================
 
@@ -1153,6 +1153,7 @@ Type:: object
 |======================
 |Property|Type|Description
 |ignoreOlder|object|  IgnoreOlder specifies the maximum duration since the last modification of an audit log file before the collector ignores it. When the collector restarts, files that have not been modified within this time window may not be collected. Increase this value for audit sources with infrequent writes to prevent data loss. The default value is 3600 (1 hour).
+|maxMessageSize|object|  MaxMessageSize  The maximum message length in bytes that a single log event can be. Messages exceeding this limit are truncated to the configured size. Note: file-based audit sources do not support line merging, so this setting applies to individual log lines as read from the file. Defaults to 3Mi when not specified. Must not exceed 126Mi; values above this maximum are rejected.
 |======================
 
 === .spec.inputs[].audit.tuning.ignoreOlder
@@ -1163,6 +1164,66 @@ Type:: object
 |======================
 |Property|Type|Description
 |Duration|int|  
+|======================
+
+=== .spec.inputs[].audit.tuning.maxMessageSize
+
+Type:: object
+
+[options="header"]
+|======================
+|Property|Type|Description
+|Format|string|  Change Format at will. See the comment for Canonicalize for more details.
+|d|object|  d is the quantity in inf.Dec form if d.Dec != nil
+|i|int|  i is the quantity in int64 scaled form, if d.Dec == nil
+|s|string|  s is the generated value of this quantity to avoid recalculation
+|======================
+
+=== .spec.inputs[].audit.tuning.maxMessageSize.d
+
+Type:: object
+
+[options="header"]
+|======================
+|Property|Type|Description
+|Dec|object|  
+|======================
+
+=== .spec.inputs[].audit.tuning.maxMessageSize.d.Dec
+
+Type:: object
+
+[options="header"]
+|======================
+|Property|Type|Description
+|scale|int|  
+|unscaled|object|  
+|======================
+
+=== .spec.inputs[].audit.tuning.maxMessageSize.d.Dec.unscaled
+
+Type:: object
+
+[options="header"]
+|======================
+|Property|Type|Description
+|abs|Word|  sign
+|neg|bool|  
+|======================
+
+=== .spec.inputs[].audit.tuning.maxMessageSize.d.Dec.unscaled.abs
+
+Type:: Word
+
+=== .spec.inputs[].audit.tuning.maxMessageSize.i
+
+Type:: int
+
+[options="header"]
+|======================
+|Property|Type|Description
+|scale|int|  
+|value|int|  
 |======================
 
 === .spec.inputs[].infrastructure
@@ -1206,7 +1267,7 @@ Type:: object
 [options="header"]
 |======================
 |Property|Type|Description
-|maxMessageSize|object|  MaxMessageSize  The maximum message length in bytes that a single log event can be when all partial log lines are merged.  Messages exceeding this limit are dropped.
+|maxMessageSize|object|  MaxMessageSize  The maximum message length in bytes that a single log event can be when all partial log lines are merged.  Messages exceeding this limit are truncated. Defaults to 256Ki when not specified. Must not exceed 126Mi; values above this maximum are rejected.
 |rateLimitPerContainer|object|  RateLimitPerContainer is the limit applied to each container by this input. This limit is applied per collector deployment. Log records exceeding the rate limit are dropped.
 |======================
 

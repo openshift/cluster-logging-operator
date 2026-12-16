@@ -219,7 +219,7 @@ var _ = Describe("Reconciling the Collector", func() {
 			}
 		})
 		It("should not grant the metadata-reader ClusterRoleBinding to a receiver-only forwarder", func() {
-			beforeEach()
+			beforeEach(receiverForwarder)
 			reconcileCollector(receiverForwarder)
 
 			key := types.NamespacedName{Name: auth.NewMetaDataReaderClusterRoleBinding(namespaceName, saName, metav1.OwnerReference{}).Name}
@@ -235,7 +235,7 @@ var _ = Describe("Reconciling the Collector", func() {
 					ServiceAccount: obs.ServiceAccount{Name: saName},
 				}
 			})
-			beforeEach()
+			beforeEach(clf)
 			reconcileCollector(clf)
 
 			key := types.NamespacedName{Name: auth.NewMetaDataReaderClusterRoleBinding(namespaceName, saName, metav1.OwnerReference{}).Name}

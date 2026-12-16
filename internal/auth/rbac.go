@@ -116,13 +116,17 @@ func bindsPrunableServiceAccount(binding rbacv1.ClusterRoleBinding, namespace st
 // need metadata-reader, excluding the forwarder named exclude and any forwarder being deleted
 // (otherwise deleting two sharing a binding at once leaves neither releasing it).
 func serviceAccountsNeedingMetadataReader(k8sClient client.Client, namespace, exclude string) (set.Set[string], error) {
+	// Listed cluster-wide and filtered in memory, rather than client.InNamespace(namespace): when
+	// WATCH_NAMESPACE="" (the standard all-namespaces install), controller-runtime v0.17.1's
+	// multi-namespace cache only recognizes its configured namespace key (""), and errors on a
+	// List scoped to any other specific namespace.
 	forwarders := &obs.ClusterLogForwarderList{}
-	if err := k8sClient.List(context.TODO(), forwarders, client.InNamespace(namespace)); err != nil {
+	if err := k8sClient.List(context.TODO(), forwarders); err != nil {
 		return nil, err
 	}
 	names := set.New[string]()
 	for _, forwarder := range forwarders.Items {
-		if forwarder.Name == exclude || forwarder.DeletionTimestamp != nil {
+		if forwarder.Namespace != namespace || forwarder.Name == exclude || forwarder.DeletionTimestamp != nil {
 			continue
 		}
 		if specNeedsMetadataReader(forwarder.Spec) {

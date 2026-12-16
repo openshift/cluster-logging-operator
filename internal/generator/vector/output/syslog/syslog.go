@@ -7,6 +7,8 @@ import (
 
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	"github.com/openshift/cluster-logging-operator/internal/api/observability"
+	"github.com/openshift/cluster-logging-operator/internal/generator/framework"
+	urlhelper "github.com/openshift/cluster-logging-operator/internal/generator/url"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/adapters"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/api"
 	"github.com/openshift/cluster-logging-operator/internal/generator/vector/api/sinks"
@@ -193,6 +195,16 @@ func New(id string, o *adapters.Output, inputs []string, secrets observability.S
 
 	u, _ := url.Parse(o.Syslog.URL)
 	mode := socketMode(u.Scheme)
+	// LOG-10600: insecureSkipVerify alone must not enable TLS for non-secure
+	// URL schemes (tcp/udp) — the generator-level counterpart of the output
+	// validation that rejects such specs. File material is determined from
+	// the resolved paths, so a reference that does not resolve does not count
+	// and cannot defeat the exclusion; with resolved file material on a
+	// non-secure URL, verification settings keep being emitted as before.
+	var tlsOptions []framework.Option
+	if !urlhelper.IsTLSScheme(u.Scheme) && !tls.HasFileMaterial(tls.NewTls(o, secrets, op)) {
+		tlsOptions = append(tlsOptions, framework.Option{Name: tls.ExcludeInsecureSkipVerify, Value: ""})
+	}
 	sink = sinks.NewSocket(mode, func(s *sinks.Socket) {
 		s.Address = u.Host
 		if mode == sinks.SocketModeTCP {
@@ -201,7 +213,7 @@ func New(id string, o *adapters.Output, inputs []string, secrets observability.S
 			}
 		}
 		s.Encoding = buildSocketEncoding(o.OutputSpec)
-		s.TLS = tls.NewTlsEnabled(o, secrets, op)
+		s.TLS = tls.NewTlsEnabled(o, secrets, op, tlsOptions...)
 		s.Buffer = common.NewApiBuffer(o)
 	}, parseEncodingID)
 	return id, sink, tfs

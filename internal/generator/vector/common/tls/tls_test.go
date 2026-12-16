@@ -22,6 +22,7 @@ var _ = Describe("NewTlsEnabled", func() {
 					constants.TrustedCABundleKey: []byte("ca-cert"),
 					constants.ClientCertKey:      []byte("client-cert"),
 					constants.ClientPrivateKey:   []byte("client-key"),
+					"passphrase":                 []byte("a-passphrase"),
 				},
 			},
 		}
@@ -127,6 +128,77 @@ var _ = Describe("NewTlsEnabled", func() {
 						SecretName: secretName,
 					},
 				},
+			},
+		})
+		result := NewTlsEnabled(adapter, secrets, utils.NoOptions)
+		Expect(result).To(BeNil())
+	})
+
+	It("should return TlsEnabled when insecureSkipVerify is set without CA, certificate, or key (LOG-10600)", func() {
+		adapter := adapters.NewOutput(obs.OutputSpec{
+			Name: "test",
+			Type: obs.OutputTypeSyslog,
+			TLS: &obs.OutputTLSSpec{
+				InsecureSkipVerify: true,
+			},
+		})
+		result := NewTlsEnabled(adapter, secrets, utils.NoOptions)
+		Expect(result).NotTo(BeNil())
+		Expect(result.Enabled).To(BeTrue())
+		Expect(result.TLS.VerifyCertificate).NotTo(BeNil())
+		Expect(*result.TLS.VerifyCertificate).To(BeFalse())
+		Expect(result.TLS.VerifyHostname).NotTo(BeNil())
+		Expect(*result.TLS.VerifyHostname).To(BeFalse())
+	})
+
+	It("should return nil when insecureSkipVerify is set with only a certificate and no key (LOG-10600)", func() {
+		adapter := adapters.NewOutput(obs.OutputSpec{
+			Name: "test",
+			Type: obs.OutputTypeSyslog,
+			TLS: &obs.OutputTLSSpec{
+				TLSSpec: obs.TLSSpec{
+					Certificate: &obs.ValueReference{
+						Key:        constants.ClientCertKey,
+						SecretName: secretName,
+					},
+				},
+				InsecureSkipVerify: true,
+			},
+		})
+		result := NewTlsEnabled(adapter, secrets, utils.NoOptions)
+		Expect(result).To(BeNil())
+	})
+
+	It("should return nil when insecureSkipVerify is set with only a key and no certificate (LOG-10600)", func() {
+		adapter := adapters.NewOutput(obs.OutputSpec{
+			Name: "test",
+			Type: obs.OutputTypeSyslog,
+			TLS: &obs.OutputTLSSpec{
+				TLSSpec: obs.TLSSpec{
+					Key: &obs.SecretReference{
+						Key:        constants.ClientPrivateKey,
+						SecretName: secretName,
+					},
+				},
+				InsecureSkipVerify: true,
+			},
+		})
+		result := NewTlsEnabled(adapter, secrets, utils.NoOptions)
+		Expect(result).To(BeNil())
+	})
+
+	It("should return nil when insecureSkipVerify is set with only a key passphrase (LOG-10600)", func() {
+		adapter := adapters.NewOutput(obs.OutputSpec{
+			Name: "test",
+			Type: obs.OutputTypeSyslog,
+			TLS: &obs.OutputTLSSpec{
+				TLSSpec: obs.TLSSpec{
+					KeyPassphrase: &obs.SecretReference{
+						Key:        "passphrase",
+						SecretName: secretName,
+					},
+				},
+				InsecureSkipVerify: true,
 			},
 		})
 		result := NewTlsEnabled(adapter, secrets, utils.NoOptions)

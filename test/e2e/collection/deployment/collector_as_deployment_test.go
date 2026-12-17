@@ -41,7 +41,7 @@ var _ = Describe("Test collector deployment type", func() {
 			logStore := e2e.LogStores[fluentDeployment.GetName()]
 
 			if serviceAccount, err = e2e.BuildAuthorizationFor(deployNS, forwarderName).
-				AllowClusterRole(framework.ClusterRoleCollectInfrastructureLogs).Create(); err != nil {
+				AllowClusterRole(framework.ClusterRoleCollectAuditLogs).Create(); err != nil {
 				Fail(err.Error())
 			}
 

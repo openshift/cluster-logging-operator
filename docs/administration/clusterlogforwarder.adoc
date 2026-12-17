@@ -24,6 +24,14 @@ in response to an instance of ClusterLogForwarder:
 
 NOTE: Each input type defined in the ClusterLogForwarder spec must have a corresponding rolebinding for the spec to be valid
 
+NOTE: Receiver inputs require the permission for the log type they receive: an HTTP receiver requires collect-audit-logs, and a syslog receiver requires collect-infrastructure-logs.
+
+=== Collector Deployment
+
+The collector is deployed as a DaemonSet when any input collects logs from the nodes (application, infrastructure, audit). A ClusterLogForwarder whose inputs are all receivers is deployed as a Deployment instead: it receives logs over the network and needs no node access, so it is not granted the metadata-reader cluster role binding or use of the logging-scc security context constraint. Any stale metadata-reader binding for its service account is removed when the forwarder is reconciled or deleted, unless another forwarder using that service account still needs it. It buffers to an ephemeral volume. The former `logging.openshift.io/dev-preview-enable-collector-as-deployment` annotation is no longer used.
+
+NOTE: The Deployment's replica count can be adjusted directly on the Deployment (e.g. `kubectl scale`) and is preserved across reconciles; the operator's default applies only when the Deployment is first created.
+
 === Restrictions
 
 Fields are validated by the API server upon admission or update and provide immediate feedback to the user.  Additional validation

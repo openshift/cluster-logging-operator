@@ -189,6 +189,19 @@ func (inputs Inputs) HasReceiverSource() bool {
 	return false
 }
 
+// HasOnlyReceiverSources is true when there is at least one input and every input is a receiver
+func (inputs Inputs) HasOnlyReceiverSources() bool {
+	if len(inputs) == 0 {
+		return false
+	}
+	for _, i := range inputs {
+		if i.Type != obs.InputTypeReceiver {
+			return false
+		}
+	}
+	return true
+}
+
 type InfrastructureSources []obs.InfrastructureSource
 
 func (infraSources InfrastructureSources) AsStrings() (result []string) {

@@ -8,7 +8,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-func CollectorVisitor(collectorContainer *corev1.Container, podSpec *corev1.PodSpec, resNames *factory.ForwarderResourceNames, namespace, logLevel string) {
+func CollectorVisitor(collectorContainer *corev1.Container, podSpec *corev1.PodSpec, resNames *factory.ForwarderResourceNames, namespace, logLevel string, useHostPathDataDir bool) {
 	collectorContainer.Env = append(collectorContainer.Env,
 		corev1.EnvVar{Name: "VECTOR_LOG", Value: logLevel},
 		corev1.EnvVar{Name: "KUBERNETES_SERVICE_HOST", Value: "kubernetes.default.svc"},
@@ -32,9 +32,15 @@ func CollectorVisitor(collectorContainer *corev1.Container, podSpec *corev1.PodS
 	collectorContainer.Command = []string{"sh"}
 	collectorContainer.Args = []string{entrypointValue}
 
+	// DaemonSets persist the data dir on the node; Deployments (receiver-only) use an ephemeral volume
+	dataDirSource := corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}
+	if useHostPathDataDir {
+		dataDirSource = corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: dataPath}}
+	}
+
 	podSpec.Volumes = append(podSpec.Volumes,
 		corev1.Volume{Name: common.ConfigVolumeName, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: resNames.ConfigMap}}}},
-		corev1.Volume{Name: common.DataDir, VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: dataPath}}},
+		corev1.Volume{Name: common.DataDir, VolumeSource: dataDirSource},
 		corev1.Volume{Name: common.EntrypointVolumeName, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: resNames.ConfigMap}}}},
 	)
 }

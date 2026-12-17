@@ -132,12 +132,21 @@ func (r *ClusterLogForwarderReconciler) Reconcile(_ context.Context, req ctrl.Re
 		readyCond.Reason = obsv1.ReasonValidationFailure
 		readyCond.Message = "collector not ready"
 		if validations.MustUndeployCollector(cxt.Forwarder.Status.Conditions) {
-			removeFunc := collector.RemoveDaemonset
-			if internalobs.DeployAsDeployment(*cxt.Forwarder) {
-				removeFunc = collector.RemoveDeployment
+			// Remove both workload kinds: the workload shape may have changed (e.g. a
+			// receiver-only forwarder formerly deployed as a privileged DaemonSet), so the
+			// stale workload must not survive a failed validation.
+			for _, removeFunc := range []func(client.Client, string, string) error{collector.RemoveDaemonset, collector.RemoveDeployment} {
+				if deleteErr := removeFunc(cxt.Client, cxt.Forwarder.Namespace, cxt.Forwarder.Name); deleteErr != nil {
+					log.V(0).Error(deleteErr, "Unable to remove collector workload")
+				}
 			}
-			if deleteErr := removeFunc(cxt.Client, cxt.Forwarder.Namespace, cxt.Forwarder.Name); deleteErr != nil {
-				log.V(0).Error(deleteErr, "Unable to remove collector deployment")
+			// ReconcileCollector (and with it ReconcileForwarderRBAC) never runs on this
+			// path, so a forwarder whose spec no longer justifies the metadata-reader grant
+			// would otherwise keep a stale binding until validation passes again.
+			if internalobs.DeployAsDeployment(*cxt.Forwarder) {
+				if pruneErr := auth.PruneMetadataReaderRBAC(cxt.Client, cxt.Reader, cxt.Forwarder); pruneErr != nil {
+					log.V(0).Error(pruneErr, "Unable to prune metadata-reader RBAC")
+				}
 			}
 		}
 		return defaultRequeue, err

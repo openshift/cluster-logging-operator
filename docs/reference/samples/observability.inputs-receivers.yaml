@@ -3,6 +3,10 @@ kind: ClusterLogForwarder
 metadata:
   name: my-forwarder
 spec:
+  # Receivers require the virtual permission for the log type they receive:
+  #   http receiver   -> collect-audit-logs
+  #   syslog receiver -> collect-infrastructure-logs
+  # A forwarder whose inputs are all receivers deploys as a Deployment.
   serviceAccount:
     name: my-account
   inputs:

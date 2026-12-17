@@ -189,16 +189,16 @@ Sources → internal preprocessing → global transforms → output-specific tra
 
 **Tradeoff**: More verbose CRD structure; requires careful validation to ensure pipeline validity
 
-### 4. DaemonSet-Based Collection
+### 4. Workload-Shaped Collection
 
-**Decision**: Deploy Vector as a DaemonSet on each node for node-level logs
+**Decision**: Deploy Vector as a DaemonSet on each node for node-level logs; deploy a Deployment when the ClusterLogForwarder declares only receiver inputs
 
 **Rationale**:
 - DaemonSets ensure collection from every node
 - Reduces network hops for node-local logs
-- Deployments are used for the case where the collector acts as an audit log receiver with no need to collect off a node
+- Receiver-only collectors receive logs over the network and need no node access, so they run as Deployments with an ephemeral (emptyDir) data volume and without the metadata-reader or logging-scc grants (LOG-10804); receiver inputs are authorized by the same virtual permissions as other log types (HTTP → collect-audit-logs, syslog → collect-infrastructure-logs)
 
-**Tradeoff**: Multiple collection processes may have higher resource overhead than a single centralized collector
+**Tradeoff**: Multiple collection processes may have higher resource overhead than a single centralized collector; receiver-only Deployments lose their on-disk buffer when rescheduled to another node
 
 ## Important Tradeoffs Still in Effect
 

@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
-	"github.com/openshift/cluster-logging-operator/internal/constants"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -17,14 +16,9 @@ type NameList interface {
 }
 
 // DeployAsDeployment evaluates the spec to determine if the collector will be deployed as a deployment.
-// Collector is not a daemonset if the only input source is an HTTP receiver
-// Enabled through an annotation
+// The collector is a deployment when every declared input is a receiver, regardless of output buffering.
 func DeployAsDeployment(forwarder obs.ClusterLogForwarder) bool {
-	if _, ok := forwarder.Annotations[constants.AnnotationEnableCollectorAsDeployment]; ok {
-		inputTypes := Inputs(forwarder.Spec.Inputs).InputTypes()
-		return len(inputTypes) == 1 && inputTypes[0] == obs.InputTypeReceiver
-	}
-	return false
+	return Inputs(forwarder.Spec.Inputs).HasOnlyReceiverSources()
 }
 
 // IsValidSpec evaluates the status conditions to determine if the spec is valid

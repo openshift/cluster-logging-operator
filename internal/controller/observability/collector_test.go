@@ -74,25 +74,6 @@ var _ = Describe("Reconciling the Collector", func() {
 			}
 		})
 		receiverForwarder = obsruntime.NewClusterLogForwarder(namespaceName, clfName, runtime.Initialize, func(clf *obs.ClusterLogForwarder) {
-			clf.Annotations = map[string]string{constants.AnnotationEnableCollectorAsDeployment: ""}
-			clf.Spec = obs.ClusterLogForwarderSpec{
-				Inputs: []obs.InputSpec{
-					{
-						Name: "myreceiver",
-						Type: obs.InputTypeReceiver,
-						Receiver: &obs.ReceiverSpec{
-							Type: obs.ReceiverTypeSyslog,
-						},
-					},
-				},
-				ServiceAccount: obs.ServiceAccount{
-					Name: saName,
-				},
-			}
-		})
-		// Without the deployment annotation a receiver-only forwarder still deploys as a
-		// DaemonSet, which is the default and the case LOG-10804 is concerned with.
-		daemonsetReceiverForwarder = obsruntime.NewClusterLogForwarder(namespaceName, clfName, runtime.Initialize, func(clf *obs.ClusterLogForwarder) {
 			clf.Spec = obs.ClusterLogForwarderSpec{
 				Inputs: []obs.InputSpec{
 					{
@@ -239,6 +220,74 @@ var _ = Describe("Reconciling the Collector", func() {
 				}
 			}
 		})
+		Context("RBAC grants follow the workload shape", func() {
+			var (
+				crbKey  = types.NamespacedName{Name: fmt.Sprintf("metadata-reader-%s-%s", namespaceName, saName)}
+				roleKey = types.NamespacedName{Namespace: namespaceName, Name: fmt.Sprintf("%s-%s-scc", clfName, saName)}
+				rbKey   = types.NamespacedName{Namespace: namespaceName, Name: fmt.Sprintf("%s-scc", clfName)}
+			)
+			bufferedReceiverForwarder := func() *obs.ClusterLogForwarder {
+				clf := receiverForwarder.DeepCopy()
+				clf.Spec.Outputs = []obs.OutputSpec{
+					{
+						Name: "myoutput",
+						Type: obs.OutputTypeHTTP,
+						HTTP: &obs.HTTP{
+							URLSpec: obs.URLSpec{URL: "http://localhost:8080"},
+							Tuning:  &obs.HTTPTuningSpec{BaseOutputTuningSpec: obs.BaseOutputTuningSpec{DeliveryMode: obs.DeliveryModeAtLeastOnce}},
+						},
+					},
+				}
+				clf.Spec.Pipelines = []obs.PipelineSpec{{Name: "mypipeline", InputRefs: []string{"myreceiver"}, OutputRefs: []string{"myoutput"}}}
+				return clf
+			}
+			DescribeTable("should not grant metadata-reader or logging-scc to receiver-only collectors", func(clf *obs.ClusterLogForwarder) {
+				beforeEach()
+				reconcileCollector(clf)
+
+				Expect(client.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{})).ToNot(Succeed(), "Exp. no metadata-reader binding")
+				Expect(client.Get(context.TODO(), roleKey, &rbacv1.Role{})).ToNot(Succeed(), "Exp. no SCC role")
+				Expect(client.Get(context.TODO(), rbKey, &rbacv1.RoleBinding{})).ToNot(Succeed(), "Exp. no SCC rolebinding")
+
+				key := types.NamespacedName{Name: clfName, Namespace: namespaceName}
+				Expect(client.Get(context.TODO(), key, &appsv1.Deployment{})).To(Succeed(), "Exp. a Deployment")
+				Expect(client.Get(context.TODO(), key, &appsv1.DaemonSet{})).ToNot(Succeed(), "Exp. no DaemonSet")
+			},
+				Entry("when unbuffered", receiverForwarder),
+				Entry("when buffered", bufferedReceiverForwarder()),
+			)
+			It("should prune a stale metadata-reader binding for the service account of a receiver-only collector", func() {
+				beforeEach()
+				Expect(client.Create(context.TODO(), auth.NewMetaDataReaderClusterRoleBinding(namespaceName, saName))).To(Succeed())
+				reconcileCollector(receiverForwarder.DeepCopy())
+
+				Expect(client.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{})).ToNot(Succeed(), "Exp. the stale binding to be pruned")
+			})
+			It("should not prune the binding when a sibling forwarder with the same service account still needs it", func() {
+				beforeEach()
+				Expect(client.Create(context.TODO(), auth.NewMetaDataReaderClusterRoleBinding(namespaceName, saName))).To(Succeed())
+				sibling := forwarder.DeepCopy()
+				sibling.Name = "sibling"
+				sibling.Spec.Inputs = []obs.InputSpec{{Name: "myapps", Type: obs.InputTypeApplication, Application: &obs.Application{}}}
+				Expect(client.Create(context.TODO(), sibling)).To(Succeed())
+				reconcileCollector(receiverForwarder.DeepCopy())
+
+				Expect(client.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{})).To(Succeed(), "Exp. the binding to remain for the sibling")
+			})
+			It("should grant metadata-reader and logging-scc to a DaemonSet collector", func() {
+				clf := forwarder.DeepCopy()
+				clf.Spec.Inputs = []obs.InputSpec{{Name: "myapps", Type: obs.InputTypeApplication, Application: &obs.Application{}}}
+				beforeEach()
+				reconcileCollector(clf)
+
+				Expect(client.Get(context.TODO(), crbKey, &rbacv1.ClusterRoleBinding{})).To(Succeed())
+				Expect(client.Get(context.TODO(), roleKey, &rbacv1.Role{})).To(Succeed())
+				Expect(client.Get(context.TODO(), rbKey, &rbacv1.RoleBinding{})).To(Succeed())
+				key := types.NamespacedName{Name: clfName, Namespace: namespaceName}
+				Expect(client.Get(context.TODO(), key, &appsv1.DaemonSet{})).To(Succeed(), "Exp. a DaemonSet")
+				Expect(client.Get(context.TODO(), key, &appsv1.Deployment{})).ToNot(Succeed(), "Exp. no Deployment")
+			})
+		})
 		DescribeTable("should deploy resources to support metrics collection", func(clf *obs.ClusterLogForwarder) {
 			beforeEach()
 			reconcileCollector(clf)
@@ -312,26 +361,6 @@ var _ = Describe("Reconciling the Collector", func() {
 			roleBinding := &rbacv1.RoleBinding{}
 			Expect(client.Get(context.TODO(), sccRoleBindingKey, roleBinding)).Should(Succeed(), "Exp. SCC roleBinding to be created for a forwarder with host-reading inputs")
 		})
-
-		DescribeTable("should not bind the cluster-wide metadata-reader ClusterRole for a receiver-only forwarder (LOG-10804)", func(clf *obs.ClusterLogForwarder) {
-			beforeEach()
-			reconcileCollector(clf)
-
-			crbKey := types.NamespacedName{Name: auth.NewMetaDataReaderClusterRoleBinding(namespaceName, saName).Name}
-			crb := &rbacv1.ClusterRoleBinding{}
-			Expect(apierrors.IsNotFound(client.Get(context.TODO(), crbKey, crb))).To(BeTrue(), "Exp. no metadata-reader ClusterRoleBinding for a receiver-only forwarder")
-
-			// The SCC grant is still expected: every collector mounts a hostPath data dir, which
-			// only logging-scc permits, so revoking it would stop the pod being admitted.
-			sccRoleKey := types.NamespacedName{Name: auth.NewServiceAccountSCCRole(namespaceName, clfName, saName, metav1.OwnerReference{}).Name, Namespace: namespaceName}
-			Expect(client.Get(context.TODO(), sccRoleKey, &rbacv1.Role{})).Should(Succeed(), "Exp. the SCC role to still be created")
-
-			sccRoleBindingKey := types.NamespacedName{Name: auth.NewServiceAccountSCCRoleBinding(namespaceName, clfName, saName, metav1.OwnerReference{}).Name, Namespace: namespaceName}
-			Expect(client.Get(context.TODO(), sccRoleBindingKey, &rbacv1.RoleBinding{})).Should(Succeed(), "Exp. the SCC roleBinding to still be created")
-		},
-			Entry("when deployed as a Deployment", receiverForwarder),
-			Entry("when deployed as a DaemonSet", daemonsetReceiverForwarder),
-		)
 
 		It("should not bind the cluster-wide metadata-reader ClusterRole for a forwarder with only journal and audit inputs", func() {
 			beforeEach()

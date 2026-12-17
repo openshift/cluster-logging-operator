@@ -111,6 +111,7 @@ var _ = Describe("[E2E][Operator][TLS] TLS Scanner Validation", func() {
 			// Create service account for the collector with permissions for application and infrastructure logs
 			sa, err = e2e.BuildAuthorizationFor(testNS, forwarderName).
 				AllowClusterRole(framework.ClusterRoleCollectApplicationLogs).
+				AllowClusterRole(framework.ClusterRoleCollectAuditLogs).
 				AllowClusterRole(framework.ClusterRoleCollectInfrastructureLogs).
 				Create()
 			Expect(err).To(BeNil())

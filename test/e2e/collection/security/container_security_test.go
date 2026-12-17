@@ -28,6 +28,10 @@ var _ = Describe("Tests of collector container security stance", func() {
 	const (
 		namespace = constants.OpenshiftNS
 		name      = constants.CollectorName
+		// A collector that survives this long is past the startup burst of
+		// node-log ingestion that can OOMKill it while its pod status still
+		// reports Running/Ready.
+		collectorStabilityWindow = 15 * time.Second
 	)
 
 	var (
@@ -40,10 +44,8 @@ var _ = Describe("Tests of collector container security stance", func() {
 		// rollout or node drain). It deliberately does not match command-level
 		// "not found" errors such as a missing executable.
 		podOrContainerMissing = regexp.MustCompile(`container not found|cannot exec into a container in a terminated state|pods "[^"]+" not found`)
-		// During a rollout the pod list can include old-generation pods that
-		// are being deleted; exec against one fails with "container not
-		// found". Poll for a running, non-terminating pod with a ready
-		// collector container instead of blindly taking the first listed pod.
+		// Only exec into a container that is past its startup window; see
+		// collectorStabilityWindow.
 		selectCollectorPod = func(namespace string) string {
 			labelSelector := fmt.Sprintf("%s=%s", constants.LabelK8sComponent, constants.CollectorName)
 			collector = ""
@@ -58,14 +60,17 @@ var _ = Describe("Tests of collector container security stance", func() {
 						continue
 					}
 					for _, cs := range p.Status.ContainerStatuses {
-						if cs.Name == constants.CollectorName && cs.Ready {
+						if cs.Name != constants.CollectorName || !cs.Ready {
+							continue
+						}
+						if running := cs.State.Running; running != nil && time.Since(running.StartedAt.Time) >= collectorStabilityWindow {
 							collector = p.Name
 							return collector
 						}
 					}
 				}
 				return ""
-			}, 5*time.Minute, 1*time.Second).ShouldNot(BeEmpty(), fmt.Sprintf("Exp. to find a running collector pod in %q with label %q", namespace, labelSelector))
+			}, 5*time.Minute, 1*time.Second).ShouldNot(BeEmpty(), fmt.Sprintf("Exp. to find a stable collector pod in %q with label %q; verify collector pods are not crash-looping", namespace, labelSelector))
 			return collector
 		}
 		runInCollectorContainer = func(command string, args ...string) (string, error) {
@@ -122,6 +127,27 @@ var _ = Describe("Tests of collector container security stance", func() {
 		forwarder := obsruntime.NewClusterLogForwarder(namespace, name, internalruntime.Initialize,
 			func(clf *obs.ClusterLogForwarder) {
 				clf.Spec = obs.ClusterLogForwarderSpec{
+					// Custom-named inputs that ingest no container logs: this
+					// test only checks the collector's security stance, and
+					// container-log ingestion against the unreachable sink
+					// below OOMKills collectors on busy nodes. The mounts
+					// under test depend on input types, not input names.
+					Inputs: []obs.InputSpec{
+						{
+							Name: "no-container-logs",
+							Type: obs.InputTypeApplication,
+							Application: &obs.Application{
+								Includes: []obs.NamespaceContainerSpec{{Namespace: "nonexistent"}},
+							},
+						},
+						{
+							Name: "node-logs",
+							Type: obs.InputTypeInfrastructure,
+							Infrastructure: &obs.Infrastructure{
+								Sources: []obs.InfrastructureSource{obs.InfrastructureSourceNode},
+							},
+						},
+					},
 					Outputs: []obs.OutputSpec{
 						{
 							Name: "es",
@@ -136,7 +162,7 @@ var _ = Describe("Tests of collector container security stance", func() {
 						{
 							Name:       "infra-pipe",
 							OutputRefs: []string{"es"},
-							InputRefs:  []string{string(obs.InputTypeInfrastructure), string(obs.InputTypeApplication), string(obs.InputTypeAudit)},
+							InputRefs:  []string{"no-container-logs", "node-logs", string(obs.InputTypeAudit)},
 						},
 					},
 					ServiceAccount: obs.ServiceAccount{

@@ -34,15 +34,21 @@ annotations / names / ownerReferences would be security theater — all of that
 metadata is fully reproducible by any user who can create Pods in the
 namespace.**
 
-An alternative was considered and rejected (CVE-2026-10609, LOG-9714/LOG-9441): a
-VAP on the **CLF resource** requiring the CLF author to hold the `use` verb on the
-referenced SA. It fails the upgrade constraint because `use` on `serviceaccounts`
-is a non-standard verb **nobody holds by default**, so every existing CLF author
-would be denied on upgrade until an admin provisions new `use` Roles — i.e. it
-"requires changes in SA" RBAC, the exact upgrade breakage we must avoid. The
-approach below instead moves enforcement to Pod admission and keys on the
-operator's identity, so **no user or SA RBAC changes are required**. See §6 for
-the full comparison.
+An alternative was initially considered and rejected (CVE-2026-10609,
+LOG-9714/LOG-9441): a VAP on the **CLF resource** requiring the CLF author to
+hold the `use` verb on the referenced SA. It fails the upgrade constraint
+because `use` on `serviceaccounts` is a non-standard verb **nobody holds by
+default**, so every existing CLF author would be denied on upgrade until an
+admin provisions new `use` Roles — i.e. it "requires changes in SA" RBAC, the
+exact upgrade breakage this document originally said must be avoided. The
+Pod/workload VAP below moves enforcement to Pod admission and keys on the
+operator's identity instead, so **no user or SA RBAC changes are required**
+for path 1.
+
+**This has since been revisited**: the CLF-author `use`-verb VAP now ships as
+`clo-clf-serviceaccount-authz`, accepting the upgrade-breakage cost rather than
+avoiding it — see the "Update (shipped)" note at the end of §6 for the
+rationale and the admin-facing remedy.
 
 The only pre-existing control is a reconcile-time `SubjectAccessReview` that
 checks whether the *collector SA* has the `collect` verb — it never checks whether
@@ -70,18 +76,18 @@ operator SA / the built-in controllers), which we allow-list. Existing
 collectors keep running; only *new, non-operator* workloads that reuse a
 protected SA are denied.
 
-**What is deferred: paths 2 and 3 (the CLF-layer control).** They are real, but
-they differ structurally from path 1: the legitimate actor is an **arbitrary
-human CLF author** whose permissions cannot be predicted, so there is **no
-stable identity to allow-list**. Any admission `Deny` that adds an author→SA
-requirement can therefore deny *some* existing author on upgrade. Since
-**no-existing-author-breakage is a hard requirement**, a hard `Deny` for
-paths 2/3 cannot ship today.
-
-> Note: the CLF `use`-verb VAP (§6) is the canonical example of the breakage we
-> must avoid — `use` on `serviceaccounts` is non-default, so *every* existing
-> author would be denied on upgrade until an admin grants a new Role. It is
-> **not** being pursued as-is.
+**Paths 2 and 3 (the CLF-layer control) are now also shipped**, via the
+CLF-author `use`-verb VAP `clo-clf-serviceaccount-authz` (see §6's "Update
+(shipped)" note). They differ structurally from path 1: the legitimate actor
+is an **arbitrary human CLF author** whose permissions cannot be predicted, so
+there is **no stable identity to allow-list** the way path 1 allow-lists the
+operator SA. The `use`-verb check is therefore not upgrade-safe the way the
+Pod/workload VAP is: `use` on `serviceaccounts` is a non-default verb, so an
+existing CLF author who does not already hold it will be denied on the first
+`UPDATE` to their CLF after upgrade, until a cluster-admin grants a `use` Role
+for the SA they reference. This tradeoff was evaluated and accepted — see §6
+— rather than avoided; `docs/administration/troubleshooting.md` documents the
+remedy for admins to apply before or immediately after upgrading.
 
 ### Recommended future work for paths 2/3 (not implemented here)
 
@@ -440,7 +446,7 @@ Representative test cases:
 
 ---
 
-## 6. Alternative considered: a CLF-author `use`-verb VAP
+## 6. Alternative considered, then shipped: a CLF-author `use`-verb VAP
 
 An earlier direction was a VAP on the **CLF resource** (CREATE/UPDATE) requiring
 the CLF author to hold the `use` verb on the referenced SA:
@@ -479,6 +485,45 @@ orthogonal to the VAP (validates SA capability, not who may run as the SA).
 Net: **the Pod/workload VAP is the primary mitigation**; the SAR is **retained**;
 the CLF-author `use`-verb approach is **not pursued** (its RBAC-grant upgrade cost
 is the blocker), and any future CLF-layer control must need no new per-user grants.
+
+### Update (shipped): the `use`-verb VAP now ships as `clo-clf-serviceaccount-authz`
+
+The analysis above is accurate and is kept for context, but the conclusion has
+changed. The CLF-author `use`-verb VAP described in this section now ships as
+`internal/admission/clf-serviceaccount-authz.yaml` (binding:
+`clf-serviceaccount-authz-binding.yaml`), reconciled alongside the two
+Pod/workload policies from `internal/admission/protected_sa_policy.go`'s
+`ReconcileProtectedSAPolicies`.
+
+**Why this was reconsidered:**
+
+- It closes CVE-2026-10609 (GHSA-9xm2-gw56-wj7m) at its actual root cause — the
+  operator forwarding a CLF-named SA's privileges without checking whether the
+  CLF author is authorized to use that SA — which the Pod/workload VAP does
+  **not** cover (it only blocks a *different* actor from forging a Pod/workload
+  outside the CLF path; the trusted operator itself is unaffected by it and
+  will still act on an unauthorized SA reference made through a CLF).
+- A webhook-based version of this same check (`ValidatingAdmissionWebhook` +
+  `SubjectAccessReview`, same group/resource/verb/name/namespace semantics) was
+  already reviewed and accepted for this CVE. This VAP is a mechanism swap, not
+  a new security decision: same check, evaluated natively via the CEL
+  `authorizer` variable instead of an external webhook call, per security-team
+  preference for VAP over webhooks (fewer moving parts: no TLS cert management,
+  no separate webhook Service/Pod, no extra network hop).
+
+**The upgrade-breakage cost this section originally flagged is real and is
+accepted, not engineered away:** on upgrade, any existing CLF author without
+`use` on their referenced SA will be denied on the next `CREATE`/`UPDATE` of
+that CLF, until a cluster-admin grants it. See
+`docs/administration/troubleshooting.md` for the exact `Role`/`RoleBinding` an
+admin applies to restore access, and apply it proactively (before or
+immediately after upgrading, for every namespace with an existing CLF) to
+avoid an unplanned interruption to CLF edits.
+
+This does not retroactively validate the "surgically scoped, gate UPDATE only
+on SA-name change" alternative sketched in §0 — that remains unimplemented and
+would be a strictly less disruptive future revision of this same check, should
+the accepted tradeoff above prove too costly in practice.
 
 ---
 

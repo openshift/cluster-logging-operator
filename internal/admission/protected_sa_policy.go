@@ -119,6 +119,7 @@ func ReconcileProtectedSAPolicies(ctx context.Context, k8sClient client.Client, 
 	}{
 		{protectedSAPodsPolicy, protectedSAPodsBinding},
 		{protectedSAWorkloadsPolicy, protectedSAWorkloadsBinding},
+		{clfSAAuthzPolicy, clfSAAuthzBinding},
 	} {
 		if err := internalreconcile.ValidatingAdmissionPolicy(ctx, k8sClient, p.policy); err != nil {
 			return err

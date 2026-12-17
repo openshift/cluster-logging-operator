@@ -9,11 +9,14 @@ Companion docs:
 - `docs/design/protect-collector-serviceaccounts.md` — the *why* (threat model, design rationale).
 - This file — the *how* (VAP mechanics + a line-by-line reading of our manifests).
 
-> Scope: this ships the **protected-SA Pod/workload VAP only** (blocks reusing a
-> collector SA in an arbitrary pod → node access). The CLF-layer control that
-> would also block "forward logs you can't access" / "exfiltrate a token" is a
-> deliberate follow-up — see §0 of the design note for why and the recommended
-> future design.
+> Scope: this guide walks through the **protected-SA Pod/workload VAP**
+> (`clo-protected-sa-pods` / `clo-protected-sa-workloads`, blocks reusing a
+> collector ServiceAccount in an arbitrary Pod/workload). A second VAP that
+> also blocks "forward logs you can't access" / "exfiltrate a token" has since
+> shipped too, as `clo-clf-serviceaccount-authz` — see
+> `docs/design/protect-collector-serviceaccounts.md` §6 "Update (shipped)" for
+> its design and `docs/design/test-clf-serviceaccount-authz.md` for how to
+> test it; it isn't walked through line-by-line in this guide.
 
 Source of truth (read alongside this doc):
 - `internal/admission/protected-sa-pods.yaml` + `-binding.yaml`

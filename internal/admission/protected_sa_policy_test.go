@@ -64,6 +64,18 @@ var _ = Describe("Protected collector SA ValidatingAdmissionPolicies", func() {
 		}
 	})
 
+	It("also reconciles the CLF ServiceAccount-authorization policy, without a paramRef", func() {
+		fakeClient = newClient()
+		Expect(ReconcileProtectedSAPolicies(ctx, fakeClient, operatorNS)).To(Succeed())
+
+		policy := &admissionregistrationv1.ValidatingAdmissionPolicy{}
+		Expect(fakeClient.Get(ctx, client.ObjectKey{Name: ClfSAAuthzPolicyName}, policy)).To(Succeed())
+
+		binding := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
+		Expect(fakeClient.Get(ctx, client.ObjectKey{Name: ClfSAAuthzBindingName}, binding)).To(Succeed())
+		Expect(binding.Spec.ParamRef).To(BeNil())
+	})
+
 	It("populates the param ConfigMap with protected SAs and allowed creators", func() {
 		fakeClient = newClient(
 			clf("app-logging", "team-a", "collector-a"),

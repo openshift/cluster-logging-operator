@@ -511,6 +511,16 @@ Pod/workload policies from `internal/admission/protected_sa_policy.go`'s
   preference for VAP over webhooks (fewer moving parts: no TLS cert management,
   no separate webhook Service/Pod, no extra network hop).
 
+**Two narrow exemptions, baked in as CEL literals (not RBAC grants):** the
+operator's own identity and the kube-system garbage-collector controller's
+identity both bypass the `use` check. Without these, the policy would block
+the operator's own reconcile-driven updates to a CLF it didn't author (e.g.
+adding its finalizer) and would leave a CLF stuck `Terminating` forever if the
+garbage collector's foregroundDeletion/orphan-finalizer removal were denied —
+neither identity is ever granted `use` on arbitrary ServiceAccounts, nor
+should it be, so the exemption is scoped to this one VAP only rather than
+expanding either identity's actual RBAC.
+
 **The upgrade-breakage cost this section originally flagged is real and is
 accepted, not engineered away:** on upgrade, any existing CLF author without
 `use` on their referenced SA will be denied on the next `CREATE`/`UPDATE` of

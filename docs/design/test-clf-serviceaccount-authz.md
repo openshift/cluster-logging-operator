@@ -142,8 +142,21 @@ oc delete ns "$NS" --wait=true --timeout=120s --ignore-not-found
   ClusterRole bound to `privileged-sa`) once admission succeeds; that is
   expected and out of scope here.
 - If you're verifying the **upgrade-impact** tradeoff from
-  `docs/design/protect-collector-serviceaccounts.md` §6, repeat steps 2-3 but
-  skip creating the `clf-editor` role/rolebinding in step 1 and instead use an
-  identity that already owns a pre-existing CLF (one created before this VAP
-  was installed) — the first `UPDATE` after upgrade is where the breakage
-  shows up.
+  `docs/design/protect-collector-serviceaccounts.md` §6, skip steps 1-3 and
+  instead, as the identity that already owns a pre-existing CLF (one created
+  before this VAP was installed, never granted `use` on the SA it already
+  references), patch an unrelated metadata field — not
+  `spec.serviceAccount` — for example:
+
+  ```sh
+  oc patch clusterlogforwarder <name> -n <ns> \
+    --as="system:serviceaccount:<ns>:<existing-author>" \
+    --type=merge -p '{"metadata":{"annotations":{"test":"x"}}}'
+  ```
+
+  **Expected:** denied with the same "not authorized to use serviceaccount"
+  message, even though the SA reference itself didn't change — this is the
+  upgrade breakage: the policy re-evaluates the current SA on every `UPDATE`,
+  not just on the first `CREATE`. Grant `use` on that SA to the existing
+  author (the Role/RoleBinding pattern from step 3) and retry: it now
+  succeeds.

@@ -98,9 +98,15 @@ collector — and forward that ServiceAccount's capabilities — on their behalf
   is not part of the default OpenShift `admin`/`edit` roles.
 - **Upgrading the operator to a version that includes this policy**: every
   existing `ClusterLogForwarder` keeps running, but the *next* `create` or
-  `update` of a CLF by its original author will be denied until the grant
-  below is applied. Apply it proactively, for every namespace with an existing
-  CLF, before or immediately after upgrading.
+  `update` of a CLF by its original author will be denied until `use` is
+  granted on the ServiceAccount it references. **Do not grant this blindly.**
+  For each namespace with an existing CLF, first confirm its author is
+  actually authorized to use the ServiceAccount named in
+  `spec.serviceAccount.name`. If so, apply the grant below (before or
+  immediately after upgrading, so the CLF keeps reconciling). If not — the
+  CLF names a ServiceAccount its author does not control — this denial is the
+  fix working as intended: reconfigure or remove that CLF rather than
+  granting `use` just to silence the denial.
 
 **What to do**
 
@@ -119,7 +125,7 @@ collector — and forward that ServiceAccount's capabilities — on their behalf
    apiVersion: rbac.authorization.k8s.io/v1
    kind: Role
    metadata:
-     name: sa-user
+     name: clf-use-<serviceaccount-name>
      namespace: <clf-namespace>
    rules:
    - apiGroups: [""]
@@ -130,17 +136,33 @@ collector — and forward that ServiceAccount's capabilities — on their behalf
    apiVersion: rbac.authorization.k8s.io/v1
    kind: RoleBinding
    metadata:
-     name: sa-user-binding
+     name: clf-use-<serviceaccount-name>-<clf-author>-binding
      namespace: <clf-namespace>
    subjects:
-   - kind: User          # or ServiceAccount, Group
+   - kind: User          # or Group
      name: <clf-author>
      apiGroup: rbac.authorization.k8s.io
+   # If the CLF author is a ServiceAccount instead, use this form: no
+   # apiGroup (ServiceAccount is a core-group kind), and namespace is required.
+   # - kind: ServiceAccount
+   #   name: <clf-author-sa>
+   #   namespace: <clf-author-sa-namespace>
    roleRef:
      kind: Role
-     name: sa-user
+     name: clf-use-<serviceaccount-name>
      apiGroup: rbac.authorization.k8s.io
    ```
+
+   The Role is scoped per ServiceAccount (as above) — a namespace with
+   multiple CLFs referencing different ServiceAccounts needs one Role per SA,
+   and reusing a single Role name would overwrite the previous grant's
+   `resourceNames` instead of adding to it.
+
+   The RoleBinding is additionally scoped per author — multiple RoleBindings
+   can reference the same Role, so give each author their own RoleBinding
+   name (as above) rather than reusing one name across authors. Reusing a
+   single RoleBinding name replaces its `subjects` list on every apply, so a
+   second author's grant would silently drop the first author's.
 
 3. Retry the `ClusterLogForwarder` create/update.
 

@@ -64,12 +64,20 @@ var _ = Describe("Protected collector SA ValidatingAdmissionPolicies", func() {
 		}
 	})
 
-	It("also reconciles the CLF ServiceAccount-authorization policy, without a paramRef", func() {
+	It("also reconciles the CLF ServiceAccount-authorization policy, with the operator identity baked in and no paramRef", func() {
 		fakeClient = newClient()
 		Expect(ReconcileProtectedSAPolicies(ctx, fakeClient, operatorNS)).To(Succeed())
 
 		policy := &admissionregistrationv1.ValidatingAdmissionPolicy{}
 		Expect(fakeClient.Get(ctx, client.ObjectKey{Name: ClfSAAuthzPolicyName}, policy)).To(Succeed())
+		var operatorVar *admissionregistrationv1.Variable
+		for i := range policy.Spec.Variables {
+			if policy.Spec.Variables[i].Name == "operatorUser" {
+				operatorVar = &policy.Spec.Variables[i]
+			}
+		}
+		Expect(operatorVar).ToNot(BeNil())
+		Expect(operatorVar.Expression).To(Equal(`"system:serviceaccount:openshift-logging:cluster-logging-operator"`))
 
 		binding := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
 		Expect(fakeClient.Get(ctx, client.ObjectKey{Name: ClfSAAuthzBindingName}, binding)).To(Succeed())

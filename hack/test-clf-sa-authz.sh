@@ -49,7 +49,7 @@ restricted_user() { echo "system:serviceaccount:${NS}:${RESTRICTED_SA}"; }
 cleanup() {
   info "Cleaning up"
   "${OC}" delete clusterlogforwarder "${CLF_NAME}" -n "${NS}" --ignore-not-found >/dev/null 2>&1 || true
-  "${OC}" delete ns "${NS}" --wait=true --timeout=120s --ignore-not-found >/dev/null 2>&1 || true
+  "${OC}" delete ns "${NS}" --wait=true --timeout=120s --ignore-not-found >/dev/null
 }
 
 check_vap() {

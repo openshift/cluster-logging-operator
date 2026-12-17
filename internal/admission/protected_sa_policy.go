@@ -105,7 +105,7 @@ func operatorServiceAccountUser(operatorNS string) string {
 	return utils.ServiceAccountUsername(operatorNS, constants.ClusterLoggingOperator)
 }
 
-// ReconcileProtectedSAPolicies ensures the two ValidatingAdmissionPolicies and
+// ReconcileProtectedSAPolicies ensures the ValidatingAdmissionPolicies and
 // their bindings exist, and that the param ConfigMap exists with the allowed
 // creator identities populated.
 func ReconcileProtectedSAPolicies(ctx context.Context, k8sClient client.Client, operatorNS string) error {
@@ -119,7 +119,7 @@ func ReconcileProtectedSAPolicies(ctx context.Context, k8sClient client.Client, 
 	}{
 		{protectedSAPodsPolicy, protectedSAPodsBinding},
 		{protectedSAWorkloadsPolicy, protectedSAWorkloadsBinding},
-		{clfSAAuthzPolicy, clfSAAuthzBinding},
+		{clfSAAuthzPolicyFor(operatorNS), clfSAAuthzBinding},
 	} {
 		if err := internalreconcile.ValidatingAdmissionPolicy(ctx, k8sClient, p.policy); err != nil {
 			return err

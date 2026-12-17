@@ -47,15 +47,15 @@ func ValidatePermissions(context internalcontext.ForwarderContext) {
 		return
 	}
 	// If SA present, validate permissions based off spec'd CLF inputs
-	clfInputs, hasReceiverInputs := gatherPipelineInputs(*clf)
-	if err = validateServiceAccountPermissions(k8sClient, clfInputs, hasReceiverInputs, *serviceAccount, clf.Namespace, clf.Name); err != nil {
+	clfInputTypes := gatherPipelineInputs(*clf)
+	if err = validateServiceAccountPermissions(k8sClient, clfInputTypes, *serviceAccount, clf.Namespace, clf.Name); err != nil {
 		internalobs.SetCondition(&clf.Status.Conditions,
 			internalobs.NewCondition(obs.ConditionTypeAuthorized, obs.ConditionFalse, obs.ReasonClusterRoleMissing, err.Error()))
 		return
 	}
 	internalobs.SetCondition(&clf.Status.Conditions,
 		internalobs.NewCondition(obs.ConditionTypeAuthorized, obs.ConditionTrue, obs.ReasonClusterRolesExist,
-			fmt.Sprintf("permitted to collect log types: %v", clfInputs.List())))
+			fmt.Sprintf("permitted to collect log types: %v", clfInputTypes.List())))
 }
 
 func getServiceAccount(name, namespace string, k8sClient client.Client) (*corev1.ServiceAccount, error) {
@@ -71,11 +71,8 @@ func getServiceAccount(name, namespace string, k8sClient client.Client) (*corev1
 // ValidateServiceAccountPermissions validates a service account for permissions to collect
 // inputs specified by the CLF.
 // i.e. collect-application-logs, collect-audit-logs, collect-infrastructure-logs
-func validateServiceAccountPermissions(k8sClient client.Client, inputs sets.String, hasReceiverInputs bool, serviceAccount corev1.ServiceAccount, clfNamespace, name string) error {
-	if inputs.Len() == 0 && hasReceiverInputs {
-		return nil
-	}
-	if inputs.Len() == 0 {
+func validateServiceAccountPermissions(k8sClient client.Client, inputTypes sets.String, serviceAccount corev1.ServiceAccount, clfNamespace, name string) error {
+	if inputTypes.Len() == 0 {
 		err := errors.NewValidationError("There is an error in the input permission validation; no inputs were found to evaluate")
 		log.Error(err, "Error while evaluating ClusterLogForwarder permissions", "namespace", clfNamespace, "name", name)
 		return err
@@ -85,7 +82,7 @@ func validateServiceAccountPermissions(k8sClient client.Client, inputs sets.Stri
 
 	// Perform subject access reviews for each spec'd input
 	var failedInputs []string
-	for _, input := range inputs.List() {
+	for _, input := range inputTypes.List() {
 		log.V(3).Info("[ValidateServiceAccountPermissions]", "input", input, "username", username)
 		sar := createSubjectAccessReview(username, allNamespaces, "collect", "logs", input, obs.GroupName)
 		log.V(3).Info("SubjectAccessReview", "obj", utilsjson.MustMarshal(sar))
@@ -106,7 +103,7 @@ func validateServiceAccountPermissions(k8sClient client.Client, inputs sets.Stri
 	return nil
 }
 
-func gatherPipelineInputs(clf obs.ClusterLogForwarder) (sets.String, bool) {
+func gatherPipelineInputs(clf obs.ClusterLogForwarder) sets.String {
 	inputRefs := sets.NewString()
 	inputTypes := sets.NewString()
 
@@ -119,8 +116,6 @@ func gatherPipelineInputs(clf obs.ClusterLogForwarder) (sets.String, bool) {
 			}
 		}
 	}
-
-	noOfReceivers := 0
 	for _, input := range clf.Spec.Inputs {
 
 		if inputRefs.Has(input.Name) {
@@ -140,7 +135,9 @@ func gatherPipelineInputs(clf obs.ClusterLogForwarder) (sets.String, bool) {
 			case obs.InputTypeAudit:
 				inputTypes.Insert(string(obs.InputTypeAudit))
 			case obs.InputTypeReceiver:
-				noOfReceivers += 1
+				if input.Receiver.Type == obs.ReceiverTypeHTTP {
+					inputTypes.Insert(string(obs.InputTypeAudit))
+				}
 				if input.Receiver.Type == obs.ReceiverTypeSyslog {
 					inputTypes.Insert(string(obs.InputTypeInfrastructure))
 				}
@@ -148,7 +145,7 @@ func gatherPipelineInputs(clf obs.ClusterLogForwarder) (sets.String, bool) {
 		}
 	}
 
-	return *inputTypes, noOfReceivers > 0
+	return *inputTypes
 }
 
 func createSubjectAccessReview(user, namespace, verb, resource, name, resourceAPIGroup string) *authorizationapi.SubjectAccessReview {

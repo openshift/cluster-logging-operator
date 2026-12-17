@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	internalcontext "github.com/openshift/cluster-logging-operator/internal/api/context"
+	"github.com/openshift/cluster-logging-operator/internal/runtime"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/ginkgo/extensions/table"
@@ -94,7 +95,8 @@ var _ = Describe("[internal][validations] validate clusterlogforwarder permissio
 		)
 		BeforeEach(func() {
 			k8sClient = &mockSARClient{
-				fake.NewClientBuilder().WithObjects(clfServiceAccount).Build(),
+				Client:            fake.NewFakeClient(clfServiceAccount),
+				AllowedInputTypes: []obs.InputType{obs.InputTypeApplication, obs.InputTypeInfrastructure},
 			}
 		})
 		It("should pass validation for application logs", func() {
@@ -195,86 +197,92 @@ var _ = Describe("[internal][validations] validate clusterlogforwarder permissio
 					},
 				},
 			}
-			expectValidateToSucceed(false, "")
+			expectValidateToSucceed(false, ".*")
 		})
 
-		It("should pass validation if service account can collect audit logs and there is an HTTP receiver", func() {
-			k8sAuditClient := &mockAuditSARClient{
-				fake.NewClientBuilder().WithObjects(clfServiceAccount).Build(),
-			}
-
-			const httpInputName = `http-receiver`
-			customClf.Spec = obs.ClusterLogForwarderSpec{
-				ServiceAccount: obs.ServiceAccount{
-					Name: clfServiceAccount.Name,
-				},
-				Inputs: []obs.InputSpec{
-					{
-						Name: httpInputName,
-						Type: obs.InputTypeReceiver,
-						Receiver: &obs.ReceiverSpec{
-							Type: obs.ReceiverTypeHTTP,
-							Port: 8080,
-							HTTP: &obs.HTTPReceiver{
-								Format: obs.HTTPReceiverFormatKubeAPIAudit,
+		Context("and there is an HTTP receiver", func() {
+			BeforeEach(func() {
+				const httpInputName = `http-receiver`
+				customClf.Spec = obs.ClusterLogForwarderSpec{
+					ServiceAccount: obs.ServiceAccount{
+						Name: clfServiceAccount.Name,
+					},
+					Inputs: []obs.InputSpec{
+						{
+							Name: httpInputName,
+							Type: obs.InputTypeReceiver,
+							Receiver: &obs.ReceiverSpec{
+								Type: obs.ReceiverTypeHTTP,
+								Port: 8080,
+								HTTP: &obs.HTTPReceiver{
+									Format: obs.HTTPReceiverFormatKubeAPIAudit,
+								},
 							},
 						},
 					},
-				},
 
-				Pipelines: []obs.PipelineSpec{
-					{
-						Name: "pipeline1",
-						InputRefs: []string{
-							httpInputName,
+					Pipelines: []obs.PipelineSpec{
+						{
+							Name: "pipeline1",
+							InputRefs: []string{
+								httpInputName,
+							},
 						},
 					},
-				},
-			}
-			ValidatePermissions(internalcontext.ForwarderContext{
-				Client:    k8sAuditClient,
-				Reader:    k8sAuditClient,
-				Forwarder: &customClf,
+				}
 			})
-			Expect(customClf.Status.Conditions).To(HaveCondition(obs.ConditionTypeAuthorized, true, obs.ReasonClusterRolesExist, ""))
+			It("should pass validation if service account can collect audit logs ", func() {
+				k8sClient = newMockSARClient(clfServiceAccount, obs.InputTypeAudit)
+				expectValidateToSucceed(true, "")
+			})
+			It("should fail validation if service account can not collect audit logs ", func() {
+				k8sClient = newMockSARClient(clfServiceAccount, obs.InputTypeInfrastructure)
+				expectValidateToSucceed(false, "")
+			})
 		})
 
-		It("should pass validation if service account can collect external logs and there is a Syslog receiver", func() {
-			const syslogInputName = `syslog-receiver`
-			customClf.Spec = obs.ClusterLogForwarderSpec{
-				ServiceAccount: obs.ServiceAccount{
-					Name: clfServiceAccount.Name,
-				},
-				Inputs: []obs.InputSpec{
-					{
-						Name: syslogInputName,
-						Type: obs.InputTypeReceiver,
-						Receiver: &obs.ReceiverSpec{
-							Type: obs.ReceiverTypeSyslog,
-							Port: 10514,
+		Context("and there is a Syslog receiver", func() {
+			BeforeEach(func() {
+				const syslogInputName = `syslog-receiver`
+				customClf.Spec = obs.ClusterLogForwarderSpec{
+					ServiceAccount: obs.ServiceAccount{
+						Name: clfServiceAccount.Name,
+					},
+					Inputs: []obs.InputSpec{
+						{
+							Name: syslogInputName,
+							Type: obs.InputTypeReceiver,
+							Receiver: &obs.ReceiverSpec{
+								Type: obs.ReceiverTypeSyslog,
+								Port: 10514,
+							},
 						},
 					},
-				},
 
-				Pipelines: []obs.PipelineSpec{
-					{
-						Name: "pipeline1",
-						InputRefs: []string{
-							syslogInputName,
+					Pipelines: []obs.PipelineSpec{
+						{
+							Name: "pipeline1",
+							InputRefs: []string{
+								syslogInputName,
+							},
 						},
 					},
-				},
-			}
-			expectValidateToSucceed(true, "")
+				}
+			})
+			It("should pass validation if service account can collect infrastructure logs", func() {
+				expectValidateToSucceed(true, "")
+			})
+			It("should fail validation if service account can not collect infrastructure logs", func() {
+				k8sClient = newMockSARClient(clfServiceAccount, obs.InputTypeApplication)
+				expectValidateToSucceed(false, "")
+			})
 		})
 
 		Context("when evaluating custom application inputs that spec infrastructure namespaces", func() {
 			const appWithInfraNSInputName = "appWithInfra"
 			var k8sAppClient client.Client
 			BeforeEach(func() {
-				k8sAppClient = &mockAppSARClient{
-					fake.NewClientBuilder().WithObjects(clfServiceAccount).Build(),
-				}
+				k8sAppClient = newMockSARClient(clfServiceAccount, obs.InputTypeApplication)
 			})
 
 			Context("when service account only has collect-application-logs permission", func() {
@@ -476,6 +484,14 @@ var _ = Describe("[internal][validations] validate clusterlogforwarder permissio
 // Mocking a subject access review
 type mockSARClient struct {
 	client.Client
+	AllowedInputTypes []obs.InputType
+}
+
+func newMockSARClient(sa runtime.Object, allowedInputTypes ...obs.InputType) client.Client {
+	return &mockSARClient{
+		Client:            fake.NewFakeClient(sa),
+		AllowedInputTypes: allowedInputTypes,
+	}
 }
 
 func (c *mockSARClient) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
@@ -483,41 +499,11 @@ func (c *mockSARClient) Create(ctx context.Context, obj client.Object, opts ...c
 	if !ok {
 		return fmt.Errorf("unexpected object type: %T", obj)
 	}
-	inputName := sar.Spec.ResourceAttributes.Name
-	if inputName == string(obs.InputTypeApplication) || inputName == string(obs.InputTypeInfrastructure) {
-		sar.Status.Allowed = true
-	}
-	return nil
-}
-
-type mockAuditSARClient struct {
-	client.Client
-}
-
-func (c *mockAuditSARClient) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
-	sar, ok := obj.(*authorizationapi.SubjectAccessReview)
-	if !ok {
-		return fmt.Errorf("unexpected object type: %T", obj)
-	}
-	inputName := sar.Spec.ResourceAttributes.Name
-	if inputName == string(obs.InputTypeAudit) {
-		sar.Status.Allowed = true
-	}
-	return nil
-}
-
-type mockAppSARClient struct {
-	client.Client
-}
-
-func (c *mockAppSARClient) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
-	sar, ok := obj.(*authorizationapi.SubjectAccessReview)
-	if !ok {
-		return fmt.Errorf("unexpected object type: %T", obj)
-	}
-	inputName := sar.Spec.ResourceAttributes.Name
-	if inputName == string(obs.InputTypeApplication) {
-		sar.Status.Allowed = true
+	inputType := sar.Spec.ResourceAttributes.Name
+	for _, allowed := range c.AllowedInputTypes {
+		if string(allowed) == inputType {
+			sar.Status.Allowed = true
+		}
 	}
 	return nil
 }

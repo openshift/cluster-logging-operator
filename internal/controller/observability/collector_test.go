@@ -3,6 +3,7 @@ package observability_test
 import (
 	"context"
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
+	"github.com/openshift/cluster-logging-operator/internal/auth"
 	"github.com/openshift/cluster-logging-operator/internal/controller/observability"
 	"github.com/openshift/cluster-logging-operator/internal/factory"
 	"github.com/openshift/cluster-logging-operator/internal/runtime"
@@ -23,6 +24,8 @@ import (
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -214,6 +217,30 @@ var _ = Describe("Reconciling the Collector", func() {
 					Expect(client.Get(context.TODO(), key, service)).Should(Succeed(), "Exp. to create a Service for input:", input.Name)
 				}
 			}
+		})
+		It("should not grant the metadata-reader ClusterRoleBinding to a receiver-only forwarder", func() {
+			beforeEach(receiverForwarder)
+			reconcileCollector(receiverForwarder)
+
+			key := types.NamespacedName{Name: auth.NewMetaDataReaderClusterRoleBinding(namespaceName, saName, metav1.OwnerReference{}).Name}
+			Expect(apierrors.IsNotFound(client.Get(context.TODO(), key, &rbacv1.ClusterRoleBinding{}))).To(BeTrue(),
+				"Exp. no metadata-reader binding for a forwarder with no container-source inputs")
+		})
+		It("should grant the metadata-reader ClusterRoleBinding to a forwarder with a container-source input", func() {
+			clf := obsruntime.NewClusterLogForwarder(namespaceName, clfName, runtime.Initialize, func(clf *obs.ClusterLogForwarder) {
+				clf.Spec = obs.ClusterLogForwarderSpec{
+					Inputs: []obs.InputSpec{
+						{Name: string(obs.InputTypeApplication), Type: obs.InputTypeApplication, Application: &obs.Application{}},
+					},
+					ServiceAccount: obs.ServiceAccount{Name: saName},
+				}
+			})
+			beforeEach(clf)
+			reconcileCollector(clf)
+
+			key := types.NamespacedName{Name: auth.NewMetaDataReaderClusterRoleBinding(namespaceName, saName, metav1.OwnerReference{}).Name}
+			Expect(client.Get(context.TODO(), key, &rbacv1.ClusterRoleBinding{})).To(Succeed(),
+				"Exp. a metadata-reader binding for a forwarder with a container-source input")
 		})
 		DescribeTable("should deploy resources to support metrics collection", func(clf *obs.ClusterLogForwarder) {
 			beforeEach(clf)

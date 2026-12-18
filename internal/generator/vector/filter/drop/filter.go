@@ -35,11 +35,13 @@ func buildMatchCondition(field, pattern string, negate bool) (string, error) {
 	if strings.ContainsAny(pattern, "'\n\r") {
 		return "", fmt.Errorf("match pattern must not contain single quotes, newlines, or carriage returns: %q", pattern)
 	}
-	prefix := ""
 	if negate {
-		prefix = "!"
+		// Require the field to exist before evaluating notMatches. Otherwise a missing
+		// field becomes "" via to_string(...) ?? "", !match("", pattern) is true, and
+		// the drop filter incorrectly drops records that never had the field.
+		return fmt.Sprintf(`(exists(%s) && !match(to_string(%s) ?? "", r'%s'))`, field, field, pattern), nil
 	}
-	return fmt.Sprintf(`%smatch(to_string(%s) ?? "", r'%s')`, prefix, field, pattern), nil
+	return fmt.Sprintf(`match(to_string(%s) ?? "", r'%s')`, field, pattern), nil
 }
 
 func normalizeOlderThan(value string) (string, error) {

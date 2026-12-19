@@ -110,7 +110,7 @@ func ReconcileCollector(context internalcontext.ForwarderContext, pollInterval, 
 		return
 	}
 
-	isDaemonSet := !internalobs.DeployAsDeployment(*context.Forwarder)
+	isDaemonSet := !internalobs.DeployAsDeployment(*context.Forwarder) // receiver-only ⇒ Deployment
 	log.V(3).Info("Deploying as DaemonSet", "isDaemonSet", isDaemonSet)
 	collectorFactory := collector.New(
 		collectorConfHash,

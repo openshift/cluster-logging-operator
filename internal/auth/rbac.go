@@ -31,16 +31,19 @@ func ReconcileRBAC(k8sClient client.Client, rbacName, saNamespace, saName string
 }
 
 // ReconcileForwarderRBAC reconciles all the RBAC a ClusterLogForwarder's collector needs in one
-// call: the logging-scc grant (every collector needs it, regardless of inputs), the metadata-reader
-// grant (only when the spec has container-source inputs, see specNeedsMetadataReader), and pruning
-// any metadata-reader binding the service account no longer needs. Unlike ReconcileRBAC, the
-// metadata-reader grant here is conditional, so it can't share that function: ReconcileRBAC also
-// backs the LogFileMetricExporter, which always needs metadata-reader and has no forwarder spec to
-// make that decision from.
+// call: the logging-scc grant (only when the collector runs as a DaemonSet — receiver-only
+// Deployments use an emptyDir data dir and mount nothing from the node, so no other SCC is needed),
+// the metadata-reader grant (only when the spec has container-source inputs, see
+// specNeedsMetadataReader), and pruning any metadata-reader binding the service account no longer
+// needs. Unlike ReconcileRBAC, both grants here are conditional, so it can't share that function:
+// ReconcileRBAC also backs the LogFileMetricExporter, which always needs both and has no forwarder
+// spec to make those decisions from.
 func ReconcileForwarderRBAC(k8sClient client.Client, reader client.Reader, forwarder *obs.ClusterLogForwarder, owner metav1.OwnerReference) error {
 	saName := forwarder.Spec.ServiceAccount.Name
-	if err := ReconcileSCCRBAC(k8sClient, forwarder.Name, forwarder.Namespace, saName, owner); err != nil {
-		return fmt.Errorf("reconcile SCC RBAC: %w", err)
+	if !internalobs.DeployAsDeployment(*forwarder) { // receiver-only ⇒ Deployment, no logging-scc
+		if err := ReconcileSCCRBAC(k8sClient, forwarder.Name, forwarder.Namespace, saName, owner); err != nil {
+			return fmt.Errorf("reconcile SCC RBAC: %w", err)
+		}
 	}
 	if specNeedsMetadataReader(forwarder.Spec) {
 		if err := ReconcileMetadataReaderRBAC(k8sClient, forwarder.Namespace, saName); err != nil {
@@ -60,9 +63,10 @@ func ReconcileMetadataReaderRBAC(k8sClient client.Client, saNamespace, saName st
 	return reconcile.ClusterRoleBinding(k8sClient, desiredCRB.Name, func() *rbacv1.ClusterRoleBinding { return desiredCRB })
 }
 
-// ReconcileSCCRBAC grants the service account use of logging-scc. Every collector needs it: the
-// pod always mounts a hostPath data dir (internal/collector/vector/visitors.go), which no other
-// SCC permits.
+// ReconcileSCCRBAC grants the service account use of logging-scc. DaemonSet collectors need it:
+// the pod mounts a hostPath data dir (internal/collector/vector/visitors.go), which no other SCC
+// permits. Receiver-only Deployments use an emptyDir data dir and run without this grant (the SCC
+// role/rolebinding is skipped, never deleted — stale grants are a separate cleanup effort).
 func ReconcileSCCRBAC(k8sClient client.Client, rbacName, saNamespace, saName string, owner metav1.OwnerReference) error {
 	desiredSCCRole := NewServiceAccountSCCRole(saNamespace, rbacName, saName, owner)
 	if err := reconcile.Role(k8sClient, desiredSCCRole); err != nil {

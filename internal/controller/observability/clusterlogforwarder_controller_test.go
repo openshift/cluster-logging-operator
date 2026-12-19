@@ -14,6 +14,7 @@ import (
 	"github.com/openshift/cluster-logging-operator/internal/utils/json"
 	"github.com/openshift/cluster-logging-operator/test"
 	. "github.com/openshift/cluster-logging-operator/test/matchers"
+	apps "k8s.io/api/apps/v1"
 	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/rbac/v1"
@@ -217,4 +218,110 @@ spec:
 				"Exp. the finalizer to remain so cleanup is retried on the next reconcile")
 		})
 	})
+
+	Context("LOG-10804 receiver-only workloads", func() {
+		const receiverCLF = `
+apiVersion: observability.openshift.io/v1
+kind: ClusterLogForwarder
+metadata:
+  name: receiver
+  namespace: openshift-logging
+spec:
+  managementState: Managed
+  serviceAccount:
+    name: receiver
+  inputs:
+    - name: http-in
+      type: receiver
+      receiver:
+        type: http
+        port: 8443
+        http:
+          format: kubeAPIAudit
+  outputs:
+    - name: http-out
+      type: http
+      http:
+        url: http://localhost:9999
+  pipelines:
+    - name: pipeline
+      inputRefs:
+        - http-in
+      outputRefs:
+        - http-out
+`
+		var (
+			clf        obs.ClusterLogForwarder
+			fakeClient client.Client
+		)
+
+		// reconcile runs Reconcile for a receiver-only CLF with a pre-existing stale DaemonSet
+		reconcile := func(allowed bool) {
+			clf = obs.ClusterLogForwarder{}
+			test.MustUnmarshal(receiverCLF, &clf)
+			staleDS := runtime.NewDaemonSet(clf.Namespace, clf.Name)
+			updateStatus := func(obj client.Object) error {
+				if aCLF, ok := obj.(*obs.ClusterLogForwarder); ok {
+					clf.Status = aCLF.Status
+				}
+				return nil
+			}
+			fakeClient = fake.NewClientBuilder().WithRuntimeObjects(
+				&clf,
+				staleDS,
+				auth.NewMetaDataReaderClusterRoleBinding(clf.Namespace, clf.Spec.ServiceAccount.Name),
+				runtime.NewServiceAccount(clf.Namespace, clf.Spec.ServiceAccount.Name),
+				auth.NewSCC(),
+			).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+						if sar, ok := obj.(*authv1.SubjectAccessReview); ok {
+							sar.Status.Allowed = allowed
+							return nil
+						}
+						return c.Create(ctx, obj, opts...)
+					},
+					SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+						return updateStatus(obj)
+					},
+					SubResourcePatch: func(ctx context.Context, c client.Client, sub string, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+						return updateStatus(obj)
+					},
+				}).
+				Build()
+			fContext := obscontext.ForwarderContext{
+				Client:    fakeClient,
+				Reader:    fakeClient,
+				Forwarder: &clf,
+			}
+			r := ClusterLogForwarderReconciler{
+				PollInterval: 100 * time.Millisecond,
+				TimeOut:      500 * time.Millisecond,
+				NewForwarderContext: func() obscontext.ForwarderContext {
+					return fContext
+				},
+			}
+			_, _ = r.Reconcile(context.TODO(), ctrl.Request{
+				NamespacedName: types.NamespacedName{Namespace: clf.Namespace, Name: clf.Name},
+			})
+		}
+
+		It("should remove a pre-existing DaemonSet when validation fails and the collector must be undeployed", func() {
+			reconcile(false)
+			Expect(clf.Status.Conditions).To(HaveCondition(obs.ConditionTypeAuthorized, false, obs.ReasonClusterRoleMissing, ""), json.MustMarshal(clf.Status.Conditions))
+			err := fakeClient.Get(context.TODO(), types.NamespacedName{Namespace: clf.Namespace, Name: clf.Name}, &apps.DaemonSet{})
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "expected the stale DaemonSet to be removed")
+			crbName := auth.NewMetaDataReaderClusterRoleBinding(clf.Namespace, clf.Spec.ServiceAccount.Name).Name
+			err = fakeClient.Get(context.TODO(), types.NamespacedName{Name: crbName}, &v1.ClusterRoleBinding{})
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "expected the stale metadata-reader binding to be pruned")
+		})
+
+		It("should replace a pre-existing DaemonSet with a Deployment when validation passes", func() {
+			reconcile(true)
+			err := fakeClient.Get(context.TODO(), types.NamespacedName{Namespace: clf.Namespace, Name: clf.Name}, &apps.DaemonSet{})
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "expected the stale DaemonSet to be removed")
+			Expect(fakeClient.Get(context.TODO(), types.NamespacedName{Namespace: clf.Namespace, Name: clf.Name}, &apps.Deployment{})).To(Succeed())
+		})
+	})
+
 })

@@ -17,6 +17,7 @@ import (
 	internalcontext "github.com/openshift/cluster-logging-operator/internal/api/context"
 	"github.com/openshift/cluster-logging-operator/internal/api/initialize"
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
+	"github.com/openshift/cluster-logging-operator/internal/auth"
 	"github.com/openshift/cluster-logging-operator/internal/collector"
 	"github.com/openshift/cluster-logging-operator/internal/utils"
 	validations "github.com/openshift/cluster-logging-operator/internal/validations/observability"
@@ -29,10 +30,16 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 const (
 	loggerName = "controller.observability"
+
+	// clusterScopedResourcesFinalizer keeps a ClusterLogForwarder around until
+	// cleanupClusterScopedResources has removed the cluster-scoped resources it owns (the
+	// metadata-reader ClusterRoleBinding), which normal garbage collection cannot reclaim.
+	clusterScopedResourcesFinalizer = "observability.openshift.io/cluster-scoped-resources"
 )
 
 var (
@@ -66,8 +73,29 @@ func (r *ClusterLogForwarderReconciler) Reconcile(ctx context.Context, req ctrl.
 	}
 
 	if r.Forwarder.DeletionTimestamp != nil {
-		// Resource is being deleted, no further reconciliation
+		// The finalizer keeps the forwarder around until cleanup succeeds, so a failure here must
+		// not remove it - the forwarder stays and this runs again on the next reconcile.
+		if controllerutil.ContainsFinalizer(r.Forwarder, clusterScopedResourcesFinalizer) {
+			if err := cleanupClusterScopedResources(r.ForwarderContext); err != nil {
+				log.V(3).Error(err, "Failed to cleanup cluster-scoped resources")
+				return defaultRequeue, err
+			}
+			patch := client.MergeFrom(r.Forwarder.DeepCopy())
+			controllerutil.RemoveFinalizer(r.Forwarder, clusterScopedResourcesFinalizer)
+			// Removing the last finalizer lets Kubernetes complete the deletion as part of this
+			// same call, so a NotFound here means it already did - not a failure to retry.
+			if err := r.Client.Patch(context.TODO(), r.Forwarder, patch); client.IgnoreNotFound(err) != nil {
+				return defaultRequeue, err
+			}
+		}
 		return defaultRequeue, nil
+	}
+
+	patch := client.MergeFrom(r.Forwarder.DeepCopy())
+	if controllerutil.AddFinalizer(r.Forwarder, clusterScopedResourcesFinalizer) {
+		if err := r.Client.Patch(context.TODO(), r.Forwarder, patch); err != nil {
+			return defaultRequeue, err
+		}
 	}
 
 	removeStaleStatuses(r.Forwarder)
@@ -128,6 +156,14 @@ func RemoveStaleWorkload(k8Client client.Client, forwarder *obsv1.ClusterLogForw
 		remove = collector.Remove
 	}
 	return remove(k8Client, forwarder.Namespace, forwarder.Name)
+}
+
+// cleanupClusterScopedResources removes cluster-scoped resources a forwarder's service account no
+// longer needs. A namespaced owner can't own the cluster-scoped metadata-reader binding, so garbage
+// collection never reclaims it; this guarantees it's released deterministically on delete rather
+// than waiting on another forwarder in the namespace to reconcile (LOG-10804).
+func cleanupClusterScopedResources(forwarderContext internalcontext.ForwarderContext) error {
+	return auth.PruneMetadataReaderRBAC(forwarderContext.Client, forwarderContext.Reader, forwarderContext.Forwarder)
 }
 
 func MapSecrets(k8Client client.Client, namespace string, inputs internalobs.Inputs, outputs internalobs.Outputs) (secretMap map[string]*corev1.Secret, err error) {

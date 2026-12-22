@@ -63,9 +63,13 @@ func ReconcileCollector(context internalcontext.ForwarderContext, pollInterval, 
 		options[framework.OptionServiceAccountTokenSecretName] = resourceNames.ServiceAccountTokenSecret
 	}
 
-	// Add roles to ServiceAccount to allow the collector to read from the node
-	if err = auth.ReconcileRBAC(context.Client, context.Forwarder.Name, context.Forwarder.Namespace, context.Forwarder.Spec.ServiceAccount.Name, ownerRef); err != nil {
-		log.V(3).Error(err, "auth.ReconcileRBAC")
+	// Reconciles logging-scc (every collector needs it, regardless of inputs), the metadata-reader
+	// grant (only forwarders with container-source inputs - journal and audit sources are plain
+	// host files with no pod/namespace lookup to do; granting it to a receiver-only forwarder would
+	// hand its service account cluster-wide pod/namespace/node read it has no use for, LOG-10804),
+	// and pruning any metadata-reader binding the service account no longer needs.
+	if err = auth.ReconcileForwarderRBAC(context.Client, context.Reader, context.Forwarder, ownerRef); err != nil {
+		log.V(3).Error(err, "auth.ReconcileForwarderRBAC")
 		return
 	}
 

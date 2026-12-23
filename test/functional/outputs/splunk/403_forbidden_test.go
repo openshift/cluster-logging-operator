@@ -2,6 +2,7 @@ package splunk
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -52,32 +53,9 @@ var _ = Describe("Forwarding to Splunk with authorization failures", func() {
 
 		// Remove auth from prometheus metrics endpoint so we can query metrics without auth
 		framework.VisitConfig = func(conf string) string {
-			// Remove the [sinks.prometheus_output.auth] section
-			lines := strings.Split(conf, "\n")
-			var result []string
-			skipNext := false
-			for _, line := range lines {
-				// Skip the [sinks.prometheus_output.auth] section and its properties
-				if strings.Contains(line, "[sinks.prometheus_output.auth]") {
-					skipNext = true
-					continue
-				}
-				if skipNext {
-					// Skip lines that are part of the auth section (strategy, path, verb)
-					trimmed := strings.TrimSpace(line)
-					if trimmed == `strategy = "sar"` || trimmed == `path = "/metrics"` || trimmed == `verb = "get"` {
-						continue
-					}
-					// Stop skipping when we hit a non-auth line or another section
-					if !strings.HasPrefix(trimmed, "strategy") && !strings.HasPrefix(trimmed, "path") && !strings.HasPrefix(trimmed, "verb") {
-						skipNext = false
-					}
-				}
-				if !skipNext {
-					result = append(result, line)
-				}
-			}
-			return strings.Join(result, "\n")
+			// Remove the auth block nested under the prometheus_output sink
+			re := regexp.MustCompile(`(?m)^(  prometheus_output:\n(?:    [^\n]*\n)*?)    auth:\n(?:      [^\n]*\n?)*`)
+			return string(re.ReplaceAll([]byte(conf), []byte("${1}")))
 		}
 
 		// Deploy with real Splunk container

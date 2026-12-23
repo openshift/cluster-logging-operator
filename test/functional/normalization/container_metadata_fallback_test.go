@@ -22,13 +22,12 @@ const (
 var deletedPodLogPath = fmt.Sprintf("/var/log/pods/%s_%s_%s/%s/0.log",
 	deletedPodNamespace, deletedPodName, deletedPodUID, deletedContainer)
 
-var fakeContainerSource = fmt.Sprintf(`
-[sources.input_application_container]
-type = "file"
-include = ["%s"]
-host_key = "hostname"
-glob_minimum_cooldown_ms = 15000
-
+var fakeContainerSource = fmt.Sprintf(`  input_application_container:
+    glob_minimum_cooldown_ms: 15000
+    host_key: hostname
+    include:
+    - %s
+    type: file
 `, deletedPodLogPath)
 
 var _ = Describe("[Functional][Normalization] container metadata fallback from file path (LOG-9584)", func() {
@@ -44,9 +43,9 @@ var _ = Describe("[Functional][Normalization] container metadata fallback from f
 			ToElasticSearchOutput()
 
 		framework.VisitConfig = func(conf string) string {
-			// Match the entire kubernetes_logs source block including sub-tables
+			// Match the entire kubernetes_logs source block including nested maps
 			// (pod_annotation_fields, namespace_annotation_fields, node_annotation_fields)
-			re := regexp.MustCompile(`(?ms)\[sources\.input_application_container\].*?\[sources\.input_application_container\.node_annotation_fields\][^\[]*`)
+			re := regexp.MustCompile(`(?m)^  input_application_container:\n(?:[ ]{4,}.*\n?)*`)
 			return string(re.ReplaceAll([]byte(conf), []byte(fakeContainerSource)))
 		}
 		Expect(framework.Deploy()).To(BeNil())

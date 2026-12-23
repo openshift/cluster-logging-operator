@@ -5,11 +5,13 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	internalobs "github.com/openshift/cluster-logging-operator/internal/api/observability"
-	"github.com/openshift/cluster-logging-operator/internal/validations/observability/common"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
+	auditv1 "k8s.io/apiserver/pkg/apis/audit/v1"
 	"k8s.io/utils/set"
 )
 
@@ -22,6 +24,31 @@ var (
 	rfc3339Timestamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$`)
 )
 
+const (
+	// maxKubeAPIAuditErrors caps the number of kubeAPIAudit validation errors
+	// reported in the condition message: the CRD limits a condition message to
+	// 32768 characters, and a longer message makes the apiserver reject the
+	// whole status update, leaving the previous status visible.
+	maxKubeAPIAuditErrors = 20
+
+	// maxValueLength bounds a user-provided value quoted in a condition
+	// message, for the same reason.
+	maxValueLength = 64
+)
+
+// reportValue truncates a user-provided value quoted in a validation message.
+// It cuts on a rune boundary so the message stays valid UTF-8.
+func reportValue(value string) string {
+	if len(value) <= maxValueLength {
+		return value
+	}
+	cut := maxValueLength
+	for cut > 0 && !utf8.RuneStart(value[cut]) {
+		cut--
+	}
+	return value[:cut] + "..."
+}
+
 func ValidateFilter(spec obs.FilterSpec) (condition metav1.Condition) {
 
 	var results []string
@@ -32,8 +59,6 @@ func ValidateFilter(spec obs.FilterSpec) (condition metav1.Condition) {
 		results = append(results, validatePruneFilter(spec)...)
 	case obs.FilterTypeKubeAPIAudit:
 		results = append(results, validateKubeAPIAuditFilter(spec)...)
-	case obs.FilterTypeOpenshiftLabels:
-		results = append(results, validateOpenshiftLabelsFilter(spec)...)
 	}
 	condition = internalobs.NewConditionFromPrefix(obs.ConditionTypeValidFilterPrefix, spec.Name, true, obs.ReasonValidationSuccess, fmt.Sprintf("filter %q is valid", spec.Name))
 	if len(results) > 0 {
@@ -161,74 +186,8 @@ func validateFieldPath(fieldPath obs.FieldPath) string {
 		// Validate field path
 	} else if !pathExpRegex.MatchString(path) {
 		return fmt.Sprintf("%q must be a valid dot delimited path expression (.kubernetes.container_name or .kubernetes.\"test-foo\")", fieldPath)
-	} else if msg := common.ValidateTOMLLiteralSafe(fmt.Sprintf("field path %q", path), path); msg != "" {
-		return msg
 	}
 	return ""
-}
-
-// validateKubeAPIAuditFilter rejects rule values that would allow TOML literal multiline
-// injection. Every string in a kubeAPIAudit rule is rendered into the filter's VRL script,
-// which is serialized as a single literal multiline TOML string, so any of them can carry the
-// terminator sequence.
-func validateKubeAPIAuditFilter(filterSpec obs.FilterSpec) (results []string) {
-	if filterSpec.KubeAPIAudit == nil {
-		return results
-	}
-	checkOne := func(kind, v string) {
-		if msg := common.ValidateTOMLLiteralSafe(fmt.Sprintf("kubeAPIAudit %s %q", kind, v), v); msg != "" {
-			results = append(results, msg)
-		}
-	}
-	check := func(kind string, values []string) {
-		for _, v := range values {
-			checkOne(kind, v)
-		}
-	}
-	for _, s := range filterSpec.KubeAPIAudit.OmitStages {
-		checkOne("omitStage", string(s))
-	}
-	for _, rule := range filterSpec.KubeAPIAudit.Rules {
-		checkOne("level", string(rule.Level))
-		for _, s := range rule.OmitStages {
-			checkOne("rule omitStage", string(s))
-		}
-		check("user", rule.Users)
-		check("userGroup", rule.UserGroups)
-		check("verb", rule.Verbs)
-		check("namespace", rule.Namespaces)
-		check("nonResourceURL", rule.NonResourceURLs)
-		for _, gr := range rule.Resources {
-			if msg := common.ValidateTOMLLiteralSafe(fmt.Sprintf("kubeAPIAudit resource group %q", gr.Group), gr.Group); msg != "" {
-				results = append(results, msg)
-			}
-			check("resource", gr.Resources)
-			check("resourceName", gr.ResourceNames)
-		}
-	}
-	if len(results) > 0 {
-		results = []string{fmt.Sprintf("%s: %v", filterSpec.Name, results)}
-	}
-	return results
-}
-
-// validateOpenshiftLabelsFilter rejects label keys or values that would allow TOML literal
-// multiline injection. The labels map is JSON-encoded into a VRL remap whose source is
-// serialized as a single literal multiline TOML string; JSON encoding does not escape the
-// terminator sequence, so a crafted key or value would break out into the collector config.
-func validateOpenshiftLabelsFilter(filterSpec obs.FilterSpec) (results []string) {
-	for k, v := range filterSpec.OpenshiftLabels {
-		if msg := common.ValidateTOMLLiteralSafe(fmt.Sprintf("openshiftLabels key %q", k), k); msg != "" {
-			results = append(results, msg)
-		}
-		if msg := common.ValidateTOMLLiteralSafe(fmt.Sprintf("openshiftLabels value %q", v), v); msg != "" {
-			results = append(results, msg)
-		}
-	}
-	if len(results) > 0 {
-		results = []string{fmt.Sprintf("%s: %v", filterSpec.Name, results)}
-	}
-	return results
 }
 
 func validateRequiredFields(fieldList []obs.FieldPath, pruneType string) string {
@@ -256,4 +215,39 @@ func validateRequiredFields(fieldList []obs.FieldPath, pruneType string) string 
 	}
 
 	return ""
+}
+
+// validateKubeAPIAuditFilter rejects kubeAPIAudit rule values that are semantically
+// invalid: a level outside the audit Level enum silently misbehaves (the rule sets
+// the level verbatim, so the None/Request/RequestResponse post-processing never
+// matches), and a malformed API group name can never match a real group. The
+// generator additionally escapes every value it renders into VRL, so this validation
+// is defense in depth with an early, actionable error rather than the load-bearing
+// injection guard.
+func validateKubeAPIAuditFilter(filterSpec obs.FilterSpec) (results []string) {
+	if filterSpec.KubeAPIAudit == nil {
+		return results
+	}
+	for i, rule := range filterSpec.KubeAPIAudit.Rules {
+		switch rule.Level {
+		case auditv1.LevelNone, auditv1.LevelMetadata, auditv1.LevelRequest, auditv1.LevelRequestResponse:
+		default:
+			results = append(results, fmt.Sprintf("%s: rules[%d].level %q must be one of None, Metadata, Request, RequestResponse", filterSpec.Name, i, reportValue(string(rule.Level))))
+		}
+		for j, gr := range rule.Resources {
+			// The empty group (the core API group) is allowed; anything else
+			// must be a DNS subdomain like the audit policy validation in
+			// Kubernetes itself enforces, or the generated filter can never
+			// match a real group and the rule is silently skipped.
+			if gr.Group != "" {
+				if errs := utilvalidation.IsDNS1123Subdomain(gr.Group); len(errs) > 0 {
+					results = append(results, fmt.Sprintf("%s: rules[%d].resources[%d].group %q must be a valid API group name (a DNS subdomain)", filterSpec.Name, i, j, reportValue(gr.Group)))
+				}
+			}
+		}
+	}
+	if len(results) > maxKubeAPIAuditErrors {
+		results = append(results[:maxKubeAPIAuditErrors], fmt.Sprintf("... and %d more errors", len(results)-maxKubeAPIAuditErrors))
+	}
+	return results
 }

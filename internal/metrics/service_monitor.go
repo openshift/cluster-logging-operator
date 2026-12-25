@@ -1,6 +1,8 @@
 package metrics
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 
 	"github.com/openshift/cluster-logging-operator/internal/constants"
@@ -17,10 +19,33 @@ const (
 	prometheusBearerTokenFile = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 )
 
+// k8sLabelMaxLen is the maximum length of a Kubernetes label key name segment
+// or of a label value.
+const k8sLabelMaxLen = 63
+
+// labelHashLen is the number of hexadecimal characters of the digest appended
+// to bounded labels to keep distinct inputs distinct after truncation.
+const labelHashLen = 8
+
+// boundedLabel returns s when it fits in maxLen. Otherwise it truncates s and
+// appends a short hash of the whole string, so distinct inputs (different
+// profile prefixes or different instance names) never collapse into the same
+// bounded label. The result is deterministic and at most maxLen characters.
+func boundedLabel(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	sum := sha256.Sum256([]byte(s))
+	suffix := fmt.Sprintf("-%s", hex.EncodeToString(sum[:])[:labelHashLen])
+	return s[:maxLen-len(suffix)] + suffix
+}
+
 // jobLabelKey returns the Service label key used by the ServiceMonitor with the
-// given name to derive the `job` label of its targets.
+// given name to derive the `job` label of its targets. The key is bounded to the
+// Kubernetes 63-character label name limit; long names are truncated with a
+// hash suffix so distinct ServiceMonitor names stay distinct.
 func jobLabelKey(name string) string {
-	return fmt.Sprintf("monitor-%s", name)
+	return boundedLabel(fmt.Sprintf("monitor-%s", name), k8sLabelMaxLen)
 }
 
 // ServiceJobLabels returns the labels that must be set on the metrics Service
@@ -38,7 +63,7 @@ func ServiceJobLabels(name string) map[string]string {
 	}
 	labels := make(map[string]string, len(smNames))
 	for _, smName := range smNames {
-		labels[jobLabelKey(smName)] = smName
+		labels[jobLabelKey(smName)] = boundedLabel(smName, k8sLabelMaxLen)
 	}
 	return labels
 }

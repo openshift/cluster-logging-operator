@@ -71,6 +71,13 @@ var _ = Describe("Reconcile Service", func() {
 
 		Expect(serviceInstance.Annotations[constants.AnnotationServingCertSecretName]).
 			To(Equal(certSecret))
+
+		By("verifying the service carries the jobLabel keys referenced by the generated ServiceMonitors")
+		minimalSMName := constants.MetricsCollectionProfileMinimal + "-" + serviceName
+		telemetrySMName := constants.MetricsCollectionProfileTelemetry + "-" + serviceName
+		Expect(serviceInstance.Labels["monitor-"+serviceName]).To(Equal(serviceName))
+		Expect(serviceInstance.Labels["monitor-"+minimalSMName]).To(Equal(minimalSMName))
+		Expect(serviceInstance.Labels["monitor-"+telemetrySMName]).To(Equal(telemetrySMName))
 	})
 
 })

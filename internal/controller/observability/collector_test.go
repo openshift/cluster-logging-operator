@@ -227,6 +227,13 @@ var _ = Describe("Reconciling the Collector", func() {
 			service := &corev1.Service{}
 			Expect(client.Get(context.TODO(), key, service)).Should(Succeed(), "Exp. to create a Service for metrics")
 
+			By("verifying the metrics Service carries the jobLabel keys referenced by the ServiceMonitors")
+			minimalSMName := constants.MetricsCollectionProfileMinimal + "-" + clfName
+			telemetrySMName := constants.MetricsCollectionProfileTelemetry + "-" + clfName
+			Expect(service.Labels["monitor-"+clfName]).To(Equal(clfName))
+			Expect(service.Labels["monitor-"+minimalSMName]).To(Equal(minimalSMName))
+			Expect(service.Labels["monitor-"+telemetrySMName]).To(Equal(telemetrySMName))
+
 			By("verifying the full profile ServiceMonitor")
 			fullSM := &monitoringv1.ServiceMonitor{}
 			Expect(client.Get(context.TODO(), key, fullSM)).Should(Succeed(), "Exp. to create a full profile ServiceMonitor")

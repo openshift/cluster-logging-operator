@@ -67,10 +67,30 @@ NOTE: This option is *NOT* recommended for production configurations. If true, t
 === Semantic Convention
 The Semantic Conventions in OpenTelemetry (OTel) define a *Resource* as an immutable representation of the entity producing telemetry as *Attributes*.
 
-All *Attributes* are included in the *Resource* object. For example, a process producing telemetry that is running in a container has a container_name,
+Attributes describing the log producer are included in the *Resource* object. For example, a process producing telemetry that is running in a container has a container_name,
 a cluster_id, a pod_name, a namespace, and possibly a deployment or app_name.
 
 The grouping and reducing of common resource attributes is a key aspect of sending logs via OpenTelemetry.
+
+=== API audit object namespace
+
+For `kubeAPI` and `openshiftAPI` audit sources, the collector exports the original audit event's
+nested `objectRef.namespace` as the string log-record attribute `objectRef.namespace`.
+It is not a resource attribute, so records from different namespaces retain their own values when batched.
+Only nonempty Kubernetes namespace names (DNS labels of at most 63 characters) are exported.
+Missing or invalid values leave the attribute absent without dropping or changing the audit body.
+Pod namespaces, request and response bodies, and flattened namespace lookalikes are not fallback sources.
+
+This mapping applies to `otlp` outputs and `lokiStack` outputs with `dataModel: Otel`.
+Loki normalizes the attribute name to `objectRef_namespace` and stores log-record attributes as
+structured metadata, not stream labels. Loki must be configured to accept structured metadata
+and retain this attribute.
+The `Viaq` output format, audit tenant, and audit access permissions are unchanged.
+Host (`auditd`) and OVN audit sources do not receive this attribute.
+
+Previously stored records are not backfilled. Absence of this metadata must not be interpreted as
+a default namespace or used to grant namespace-scoped access. This collection change does not
+enable namespace-scoped audit reads.
 
 .Cluster Logging Reference Docs
 * https://github.com/rhobs/observability-data-model/blob/main/cluster-logging.md[OTel Data Model]

@@ -1,6 +1,7 @@
 package lokistack
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -13,6 +14,8 @@ import (
 	framework "github.com/openshift/cluster-logging-operator/test/framework/e2e"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apiserver/pkg/apis/audit"
 )
 
 // suiteFramework owns the loki operator, which is a cluster singleton shared by
@@ -154,6 +157,51 @@ var _ = Describe("[ClusterLogForwarder] Forward to Lokistack", func() {
 		found, err = lokistackReceiver.HasInfrastructureLogs(serviceAccount.Name, framework.DefaultWaitForLogsTimeout)
 		Expect(err).To(BeNil())
 		Expect(found).To(BeTrue())
+
+		By("generating audit events for the same object name in two namespaces")
+		const objectName = "audit-namespace-metadata"
+		for _, namespace := range []string{deployNS, logGenNS} {
+			_, err := e2e.KubeClient.CoreV1().ConfigMaps(namespace).Create(context.TODO(), &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: objectName},
+			}, metav1.CreateOptions{})
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		By("generating a cluster-scoped audit event without an object namespace")
+		clusterScopedName := e2e.CreateTestNamespace()
+		for _, entry := range []struct {
+			name      string
+			resource  string
+			namespace string
+		}{
+			{name: objectName, resource: "configmaps", namespace: deployNS},
+			{name: objectName, resource: "configmaps", namespace: logGenNS},
+			{name: clusterScopedName, resource: "namespaces"},
+		} {
+			By(fmt.Sprintf("checking audit namespace metadata for %s %s in namespace %q", entry.resource, entry.name, entry.namespace))
+			// Filter metadata before parsing the body so JSON extraction cannot supply the namespace.
+			query := fmt.Sprintf(`{log_type="audit"} | objectRef_namespace=%q | json audit_object_name="objectRef.name", audit_object_resource="objectRef.resource" | audit_object_name=%q | audit_object_resource=%q`,
+				entry.namespace, entry.name, entry.resource)
+			streams, err := lokistackReceiver.QueryUntil(query, "", string(obs.InputTypeAudit), serviceAccount.Name, 1, framework.DefaultWaitForLogsTimeout)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(streams).NotTo(BeEmpty())
+			for _, stream := range streams {
+				Expect(stream.Values).NotTo(BeEmpty())
+				for _, value := range stream.Values {
+					var event audit.Event
+					Expect(json.Unmarshal([]byte(value[1]), &event)).To(Succeed())
+					Expect(event.ObjectRef).NotTo(BeNil())
+					Expect(event.ObjectRef.Name).To(Equal(entry.name))
+					Expect(event.ObjectRef.Resource).To(Equal(entry.resource))
+					Expect(event.ObjectRef.Namespace).To(Equal(entry.namespace))
+				}
+			}
+		}
+
+		By("keeping the object namespace out of indexed stream labels")
+		streams, err := lokistackReceiver.Query(`{log_type="audit",objectRef_namespace=~".+"}`, "", string(obs.InputTypeAudit), serviceAccount.Name, 1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(streams).To(BeEmpty())
 	})
 
 	It("should send logs to lokistack when dataModel is not spec'd", func() {

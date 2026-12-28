@@ -4,6 +4,7 @@ import (
 	obs "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	"github.com/openshift/cluster-logging-operator/internal/constants"
 	"github.com/openshift/cluster-logging-operator/internal/factory"
+	"github.com/openshift/cluster-logging-operator/internal/metrics"
 	"github.com/openshift/cluster-logging-operator/internal/reconcile"
 	"github.com/openshift/cluster-logging-operator/internal/runtime"
 	"github.com/openshift/cluster-logging-operator/internal/utils"
@@ -43,6 +44,11 @@ func ReconcileService(k8sClient client.Client, namespace, name, instanceName, co
 	desired.Annotations = map[string]string{
 		constants.AnnotationServingCertSecretName: certSecretName,
 	}
+	// Ensure the Service carries the jobLabel keys referenced by the ServiceMonitors
+	// generated for it, so Prometheus can derive a distinct `job` label per
+	// collection profile. Without them, the `full` and `telemetry` profiles fall
+	// back to the same job label and their scrape streams collide.
+	utils.AddLabels(runtime.Meta(desired), metrics.ServiceJobLabels(name))
 	utils.AddOwnerRefToObject(desired, owner)
 	return reconcile.Service(k8sClient, desired)
 }

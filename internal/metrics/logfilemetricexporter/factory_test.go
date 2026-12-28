@@ -111,6 +111,9 @@ var _ = Describe("Reconcile LogFileMetricExporter", func() {
 		Expect(serviceInstance.Annotations[constants.AnnotationServingCertSecretName]).
 			To(Equal(ExporterMetricsSecretName))
 
+		Expect(serviceInstance.Labels[fmt.Sprintf("monitor-%s", constants.LogfilesmetricexporterName)]).
+			To(Equal(constants.LogfilesmetricexporterName))
+
 		// ServiceMonitor
 		// Get and check the ServiceMonitor
 		Expect(reqClient.Get(context.TODO(), serviceMonitorKey, smInstance)).Should(Succeed())

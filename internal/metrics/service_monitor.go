@@ -1,6 +1,8 @@
 package metrics
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 
 	"github.com/openshift/cluster-logging-operator/internal/constants"
@@ -16,6 +18,55 @@ const (
 	prometheusCAFile          = "/etc/prometheus/configmaps/serving-certs-ca-bundle/service-ca.crt"
 	prometheusBearerTokenFile = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 )
+
+// k8sLabelMaxLen is the maximum length of a Kubernetes label key name segment
+// or of a label value.
+const k8sLabelMaxLen = 63
+
+// labelHashLen is the number of hexadecimal characters of the digest appended
+// to bounded labels to keep distinct inputs distinct after truncation.
+const labelHashLen = 8
+
+// boundedLabel returns s when it fits in maxLen. Otherwise it truncates s and
+// appends a short hash of the whole string, so distinct inputs (different
+// profile prefixes or different instance names) never collapse into the same
+// bounded label. The result is deterministic and at most maxLen characters.
+func boundedLabel(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	sum := sha256.Sum256([]byte(s))
+	suffix := fmt.Sprintf("-%s", hex.EncodeToString(sum[:])[:labelHashLen])
+	return s[:maxLen-len(suffix)] + suffix
+}
+
+// jobLabelKey returns the Service label key used by the ServiceMonitor with the
+// given name to derive the `job` label of its targets. The key is bounded to the
+// Kubernetes 63-character label name limit; long names are truncated with a
+// hash suffix so distinct ServiceMonitor names stay distinct.
+func jobLabelKey(name string) string {
+	return boundedLabel(fmt.Sprintf("monitor-%s", name), k8sLabelMaxLen)
+}
+
+// ServiceJobLabels returns the labels that must be set on the metrics Service
+// named `name` so that every ServiceMonitor generated for it can resolve its
+// `jobLabel`. Prometheus copies the value of the jobLabel key from the target's
+// Service labels into the target's `job` label. When the key is absent, the
+// profiles fall back to the same `job` label and their scrape streams collide,
+// producing out-of-order samples. The value is the ServiceMonitor name, so each
+// collection profile gets a distinct `job` label.
+func ServiceJobLabels(name string) map[string]string {
+	smNames := []string{
+		name,
+		constants.MetricsCollectionProfileMinimal + "-" + name,
+		constants.MetricsCollectionProfileTelemetry + "-" + name,
+	}
+	labels := make(map[string]string, len(smNames))
+	for _, smName := range smNames {
+		labels[jobLabelKey(smName)] = boundedLabel(smName, k8sLabelMaxLen)
+	}
+	return labels
+}
 
 func newServiceMonitor(namespace, name, serviceName string, owner metav1.OwnerReference, selector map[string]string, portName string, metricRelabelConfigs []*monitoringv1.RelabelConfig, profile string) *monitoringv1.ServiceMonitor {
 	var endpoint = []monitoringv1.Endpoint{
@@ -40,7 +91,7 @@ func newServiceMonitor(namespace, name, serviceName string, owner metav1.OwnerRe
 	}
 	desired.Labels[constants.LabelMetricsCollectionProfile] = profile
 	desired.Spec = monitoringv1.ServiceMonitorSpec{
-		JobLabel:  fmt.Sprintf("monitor-%s", name),
+		JobLabel:  jobLabelKey(name),
 		Endpoints: endpoint,
 		Selector: metav1.LabelSelector{
 			MatchLabels: selector,

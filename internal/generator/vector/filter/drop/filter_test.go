@@ -165,7 +165,23 @@ var _ = Describe("drop filter", func() {
 				},
 			}
 			Expect(NewFilter(spec).VRL()).To(matchers.EqualTrimLines(`
-!((match(to_string(._internal.kubernetes.namespace_name) ?? "", r'busybox') && !match(to_string(._internal.level) ?? "", r'd.+')) || (match(to_string(._internal.log_type) ?? "", r'application')) || (match(to_string(._internal.kubernetes.container_name) ?? "", r'error|warning') && !match(to_string(._internal.kubernetes.labels.test) ?? "", r'foo')))
+!((match(to_string(._internal.kubernetes.namespace_name) ?? "", r'busybox') && (exists(._internal.level) && !match(to_string(._internal.level) ?? "", r'd.+'))) || (match(to_string(._internal.log_type) ?? "", r'application')) || (match(to_string(._internal.kubernetes.container_name) ?? "", r'error|warning') && (exists(._internal.kubernetes.labels.test) && !match(to_string(._internal.kubernetes.labels.test) ?? "", r'foo'))))
+`))
+		})
+
+		It("should require the field to exist for notMatches so missing fields are not dropped", func() {
+			spec := []obs.DropTest{
+				{
+					DropConditions: []obs.DropCondition{
+						{
+							Field:      ".kubernetes.labels.app",
+							NotMatches: "keep-me",
+						},
+					},
+				},
+			}
+			Expect(NewFilter(spec).VRL()).To(matchers.EqualTrimLines(`
+!(((exists(._internal.kubernetes.labels.app) && !match(to_string(._internal.kubernetes.labels.app) ?? "", r'keep-me'))))
 `))
 		})
 	})

@@ -106,6 +106,21 @@ if exists(kv.msg) {
 }
 `
 
+	AuditAPILogAttributes = `
+# Keep the audited object's namespace on each record, not on the API server resource.
+audit_event, audit_event_err = parse_json(r.body.stringValue)
+if audit_event_err != null {
+  log("Omitting audit namespace metadata: audit body is not valid JSON", level: "warn", rate_limit_secs: 60)
+} else if exists(audit_event.objectRef.namespace) {
+  audit_namespace, audit_namespace_err = string(audit_event.objectRef.namespace)
+  if audit_namespace_err == null && match(audit_namespace, r'^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$') {
+    r.attributes = push(r.attributes, {"key": "objectRef.namespace", "value": {"stringValue": audit_namespace}})
+  } else {
+    log("Omitting invalid audit objectRef.namespace metadata", level: "warn", rate_limit_secs: 60)
+  }
+}
+`
+
 	LogAttributes          = ``
 	ContainerLogAttributes = `
 r.attributes = append(r.attributes,
@@ -236,6 +251,7 @@ func auditAPILogsVRL() string {
 		BodyFromInternal,
 		LogRecordTraceContext,
 		LogAttributes,
+		AuditAPILogAttributes,
 		FinalGrouping,
 	}), "\n")
 }

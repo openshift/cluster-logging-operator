@@ -47,6 +47,9 @@ const (
 	// Auditd LogRecord Attributes
 	AuditdType = "auditd.type"
 
+	// API audit LogRecord Attributes
+	ObjectRefNamespace = "objectRef.namespace"
+
 	// Common LogRecord Attributes
 	LogSequence = "log.sequence"
 )

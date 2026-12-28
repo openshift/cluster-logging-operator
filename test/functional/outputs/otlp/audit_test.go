@@ -1,6 +1,7 @@
 package otlp
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -111,6 +112,85 @@ var _ = Describe("[Functional][Outputs][OTLP] Functional tests", func() {
 			Entry("with auditd (host) source", obs.AuditSourceAuditd, writeAuditHostLog, validateHostLog),
 		)
 
+		DescribeTable("should preserve audit object namespaces per record without namespace fallbacks", func(writeLog func(*functional.CollectorFunctionalFramework, string, int) error) {
+			obstestruntime.NewClusterLogForwarderBuilder(framework.Forwarder).
+				FromInput(obs.InputTypeAudit).
+				ToOtlpOutput()
+
+			Expect(framework.DeployWithVisitor(func(b *runtime.PodBuilder) error {
+				return framework.AddOTELCollector(b, string(obs.OutputTypeOTLP))
+			})).To(Succeed())
+
+			cases := []struct {
+				name      string
+				objectRef map[string]any
+				namespace string
+			}{
+				{name: "first namespace", objectRef: map[string]any{"namespace": "team-a"}, namespace: "team-a"},
+				{name: "second namespace", objectRef: map[string]any{"namespace": "team-b"}, namespace: "team-b"},
+				{name: "single character", objectRef: map[string]any{"namespace": "a"}, namespace: "a"},
+				{name: "maximum length", objectRef: map[string]any{"namespace": strings.Repeat("a", 63)}, namespace: strings.Repeat("a", 63)},
+				{name: "no object reference"},
+				{name: "no namespace", objectRef: map[string]any{"resource": "nodes"}},
+				{name: "null namespace", objectRef: map[string]any{"namespace": nil}},
+				{name: "empty namespace", objectRef: map[string]any{"namespace": ""}},
+				{name: "numeric namespace", objectRef: map[string]any{"namespace": 123}},
+				{name: "array namespace", objectRef: map[string]any{"namespace": []string{"team-a"}}},
+				{name: "invalid namespace", objectRef: map[string]any{"namespace": "Team_A"}},
+				{name: "too long", objectRef: map[string]any{"namespace": strings.Repeat("a", 64)}},
+			}
+			expected := map[string]string{}
+			for _, entry := range cases {
+				var event map[string]any
+				Expect(json.Unmarshal([]byte(functional.NewKubeAuditLog(time.Now())), &event)).To(Succeed())
+				event["auditID"] = entry.name
+				delete(event, "objectRef")
+				if entry.objectRef != nil {
+					event["objectRef"] = entry.objectRef
+				}
+				// These conflicting namespace lookalikes must never become the audited namespace.
+				event["objectRef.namespace"] = "untrusted-flat"
+				event["objectRef_namespace"] = "untrusted-flat"
+				event["structured"] = map[string]any{"objectRef": map[string]any{"namespace": "untrusted-structured"}}
+				event["kubernetes"] = map[string]any{"namespace_name": "collector-namespace"}
+				event["requestObject"] = map[string]any{"metadata": map[string]any{"namespace": "request-namespace"}}
+				event["responseObject"] = map[string]any{"metadata": map[string]any{"namespace": "response-namespace"}}
+				message, err := json.Marshal(event)
+				Expect(err).NotTo(HaveOccurred())
+				expected[string(message)] = entry.namespace
+				Expect(writeLog(framework, string(message), 1)).To(Succeed())
+			}
+
+			Eventually(func(g Gomega) {
+				raw, err := framework.ReadAuditLogsFrom(string(obs.OutputTypeOTLP))
+				g.Expect(err).NotTo(HaveOccurred())
+				seen := map[string]bool{}
+				for _, line := range raw {
+					logs, err := otlp.ParseLogs(line)
+					g.Expect(err).NotTo(HaveOccurred())
+					for _, resourceLog := range logs.ResourceLogs {
+						g.Expect(otlp.CollectNames(resourceLog.Resource.Attributes)).NotTo(ContainElement(otlp.ObjectRefNamespace))
+						for _, scope := range resourceLog.ScopeLogs {
+							for _, record := range scope.LogRecords {
+								namespace, found := expected[record.Body.StringValue]
+								g.Expect(found).To(BeTrue(), "Expected the original audit body to remain unchanged")
+								if namespace == "" {
+									g.Expect(otlp.CollectNames(record.Attributes)).NotTo(ContainElement(otlp.ObjectRefNamespace))
+								} else {
+									g.Expect(record.Attribute(otlp.ObjectRefNamespace).String()).To(Equal(namespace))
+								}
+								seen[record.Body.StringValue] = true
+							}
+						}
+					}
+				}
+				g.Expect(seen).To(HaveLen(len(expected)), "Expected every audit record, including records without a valid namespace")
+			}, framework.GetMaxReadDuration(), time.Second).Should(Succeed())
+		},
+			Entry("with kubeAPI source", (*functional.CollectorFunctionalFramework).WriteMessagesTok8sAuditLog),
+			Entry("with openshiftAPI source", (*functional.CollectorFunctionalFramework).WriteMessagesToOpenshiftAuditLog),
+		)
+
 	})
 })
 
@@ -186,6 +266,7 @@ func validateK8sAPILogs(logLine string, logRecord otlp.LogRecord) {
 	attributeNames := otlp.CollectNames(logRecord.Attributes)
 	Expect(attributeNames).ToNot(ContainElement(HavePrefix("k8s.audit.")))
 	Expect(attributeNames).ToNot(ContainElement("k8s.user."))
+	Expect(logRecord.Attribute(otlp.ObjectRefNamespace).String()).To(Equal(event.ObjectRef.Namespace))
 }
 
 func validateOpenshiftAPILogs(logLine string, logRecord otlp.LogRecord) {
@@ -194,4 +275,5 @@ func validateOpenshiftAPILogs(logLine string, logRecord otlp.LogRecord) {
 	attributeNames := otlp.CollectNames(logRecord.Attributes)
 	Expect(attributeNames).ToNot(ContainElement(HavePrefix("k8s.audit.")))
 	Expect(attributeNames).ToNot(ContainElement("k8s.user."))
+	Expect(logRecord.Attribute(otlp.ObjectRefNamespace).String()).To(Equal(event.ObjectRef.Namespace))
 }

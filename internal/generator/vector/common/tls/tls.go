@@ -18,9 +18,29 @@ var (
 	emptyTLSConf = transport.TLS{}
 )
 
+// HasFileMaterial returns true when the resolved TLS conf carries any
+// file-based material (CA, certificate, key, or key passphrase). It is the
+// single definition shared by NewTlsEnabled and the output generators for
+// deciding whether verification settings alone may enable TLS, so a spec
+// reference that does not resolve (e.g. a ValueReference with a key but no
+// secret/configmap name) never counts as file material.
+func HasFileMaterial(conf *transport.TLS) bool {
+	return conf != nil && (conf.CAFile != "" || conf.CRTFile != "" || conf.KeyFile != "" || conf.KeyPass != "")
+}
+
 func NewTlsEnabled(comp observability.TransportLayerSecurity, secrets observability.Secrets, op utils.Options, options ...framework.Option) *transport.TlsEnabled {
 	tls := NewTls(comp, secrets, op, options...)
-	if tls != nil && (tls.CAFile != "" || (tls.CRTFile != "" && tls.KeyFile != "")) {
+	if tls == nil {
+		return nil
+	}
+	hasCertKeyPair := tls.CRTFile != "" && tls.KeyFile != ""
+	// LOG-10600: verification settings (insecureSkipVerify) alone enable TLS,
+	// but only when no TLS file material is configured. A half-configured
+	// cert/key pair or a lone key passphrase must stay ignored as before:
+	// vector requires crt_file and key_file together, and the operator does
+	// not validate the generated config, so emitting a partial pair would
+	// produce a config vector rejects outright.
+	if tls.CAFile != "" || hasCertKeyPair || (tls.VerifyCertificate != nil && !HasFileMaterial(tls)) {
 		return &transport.TlsEnabled{
 			TLS:     *tls,
 			Enabled: true,
